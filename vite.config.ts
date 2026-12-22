@@ -32,5 +32,6 @@ export default defineConfig({
       workbox: { globPatterns: ['**/*.{js,css,html,svg,png,woff2}'], importScripts: ['sw-notify.js'] }
     })
   ],
-  test: { environment: 'node', include: ['src/**/*.test.ts'] }
+  // Come node, ma con i moduli .svelte.ts compilati per il client (vedi il file)
+  test: { environment: './src/test/client-env.ts', include: ['src/**/*.test.ts'] }
 });

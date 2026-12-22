@@ -4,7 +4,7 @@
   import { data, deleteProphylaxis, saveProphylaxis } from '../lib/db.svelte';
   import { go } from '../lib/router.svelte';
   import type { Prophylaxis } from '../lib/types';
-  import { haptic, toast } from '../lib/ui.svelte';
+  import { haptic, toast, trySave } from '../lib/ui.svelte';
   import Chips from './Chips.svelte';
   import ProphylaxisEfficacy from './ProphylaxisEfficacy.svelte';
 
@@ -25,7 +25,7 @@
     lastJson = json;
     clearTimeout(timer);
     timer = setTimeout(async () => {
-      await saveProphylaxis(JSON.parse(json));
+      if (!(await trySave(saveProphylaxis(JSON.parse(json))))) return;
       saved = true;
       setTimeout(() => (saved = false), 1500);
     }, 300);
@@ -71,8 +71,8 @@
     const before = $state.snapshot(p);
     lastJson = JSON.stringify(null);
     p = null;
-    await deleteProphylaxis(before.id);
-    toast(`${before.name} eliminata`, { label: 'Annulla', run: () => saveProphylaxis(before) });
+    if (await trySave(deleteProphylaxis(before.id)))
+      toast(`${before.name} eliminata`, { label: 'Annulla', run: () => saveProphylaxis(before) });
     go('/prophylaxis');
   }
 

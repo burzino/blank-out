@@ -4,7 +4,7 @@
   import { data, deleteProphylaxis, saveProphylaxis, uid } from '../lib/db.svelte';
   import { route } from '../lib/router.svelte';
   import type { Prophylaxis } from '../lib/types';
-  import { haptic, toast } from '../lib/ui.svelte';
+  import { haptic, toast, trySave } from '../lib/ui.svelte';
   import Chips from '../components/Chips.svelte';
   import PageHeader from '../components/PageHeader.svelte';
   import ProphylaxisDetail from '../components/ProphylaxisDetail.svelte';
@@ -33,9 +33,9 @@
     if (!n) return;
     const k = KNOWN_PROPHYLAXIS.find((x) => x.name.toLowerCase() === n.toLowerCase());
     const p: Prophylaxis = { id: uid(), name: k?.name ?? n, dose: dose.trim(), frequency: frequency ?? '', startDate: startDate || today, sideEffects: [], notes: '' };
-    await saveProphylaxis(p);
+    const saved = await trySave(saveProphylaxis(p));
     haptic();
-    toast(`${p.name} aggiunta`, { label: 'Annulla', run: () => deleteProphylaxis(p.id) });
+    if (saved) toast(`${p.name} aggiunta`, { label: 'Annulla', run: () => deleteProphylaxis(p.id) });
     name = '';
     dose = '';
     frequency = 'giornaliera';

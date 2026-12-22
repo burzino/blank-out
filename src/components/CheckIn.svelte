@@ -3,7 +3,7 @@
   import { dayKey } from '../lib/clinic';
   import { getDay, nowIso, saveDay } from '../lib/db.svelte';
   import type { CheckIn, CheckInField } from '../lib/types';
-  import { haptic } from '../lib/ui.svelte';
+  import { haptic, trySave } from '../lib/ui.svelte';
   import Chips from './Chips.svelte';
   import Icon from './Icon.svelte';
 
@@ -22,6 +22,9 @@
   let prodOpen = $state(false);
   let infoOpen = $state(false);
   let loadedFor = '';
+  // false se l'ultimo salvataggio è fallito: niente "Fatto" finché non riesce
+  let saveOk = $state(true);
+  let saveSeq = 0;
 
   // Ricarica quando cambia la data
   $effect(() => {
@@ -54,11 +57,13 @@
     }
   ];
 
-  function save(field?: CheckInField) {
+  async function save(field?: CheckInField) {
     const at = nowIso();
     if (field) times[field] = at;
     const checkin: CheckIn = { ...c, prodromes: prodromes.length ? [...prodromes] : undefined, times: { ...times }, at };
-    saveDay({ ...(getDay(date) ?? { date }), checkin });
+    const seq = ++saveSeq;
+    const ok = await trySave(saveDay({ ...(getDay(date) ?? { date }), checkin }));
+    if (seq === saveSeq) saveOk = ok; // conta solo il salvataggio più recente
   }
 
   function pick(key: SegKey, id: string) {
@@ -75,8 +80,12 @@
     save(key);
   }
 
-  function finish() {
+  async function finish() {
     haptic();
+    if (!saveOk) {
+      await save();
+      if (!saveOk) return;
+    }
     collapsed = true;
   }
 </script>
@@ -92,7 +101,7 @@
       aria-controls="checkin-info"
       onclick={() => (infoOpen = !infoOpen)}
     ><Icon name="info" size={20} /></button>
-    {#if done}<span class="badge" aria-label="Check-in completato">Fatto ✓</span>{/if}
+    {#if done && saveOk}<span class="badge" aria-label="Check-in completato">Fatto ✓</span>{/if}
     {#if collapsed}
       <button type="button" class="btn link" aria-expanded="false" aria-controls="checkin-body" onclick={() => (collapsed = false)}>Modifica</button>
     {/if}

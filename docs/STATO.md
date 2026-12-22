@@ -1,7 +1,7 @@
 # Blank Out — stato del progetto
 
 > Riferimento per agenti di sviluppo: serve a orientarsi senza rileggere tutto il codice.
-> **Ultimo aggiornamento: 2026-11-24** (HEAD `dd95116` + modifiche non committate, vedi §6).
+> **Ultimo aggiornamento: 2026-12-22**.
 
 PWA offline-first, diario del mal di testa. Svelte 5 (runes) + TypeScript + Vite 8 + vite-plugin-pwa + vitest. Unica dipendenza runtime: `idb`. Nessun server: dati solo sul dispositivo (IndexedDB + localStorage); unici servizi esterni opzionali: Google Drive (backup cifrato) e Open-Meteo (meteo). UI e testi in italiano. Deploy: GitHub Pages via `.github/workflows/deploy.yml` (push su `main` → `npm ci`, `npm test`, `npm run build` con `VITE_GOOGLE_CLIENT_ID` da `vars.GOOGLE_CLIENT_ID`), URL https://burzi.eu/blank-out/.
 
@@ -12,7 +12,7 @@ PWA offline-first, diario del mal di testa. Svelte 5 (runes) + TypeScript + Vite
 ### Radice
 | File | Ruolo |
 |---|---|
-| `vite.config.ts` | `base: './'`; VitePWA (`autoUpdate`, manifest it, shortcut `./#/log`, `workbox.importScripts: ['sw-notify.js']`); `test: { environment: 'node', include: ['src/**/*.test.ts'] }` |
+| `vite.config.ts` | `base: './'`; VitePWA (`autoUpdate`, manifest it, shortcut `./#/log`, `workbox.importScripts: ['sw-notify.js']`); `test: { environment: './src/test/client-env.ts', include: ['src/**/*.test.ts'] }` |
 | `public/sw-notify.js` | Importato nel SW generato: `notificationclick` → chiude la notifica, mette a fuoco una finestra dell'app o apre `./` |
 | `index.html`, `README.md`, `.github/workflows/deploy.yml` | entry HTML, descrizione funzioni, CI/deploy |
 
@@ -28,26 +28,27 @@ PWA offline-first, diario del mal di testa. Svelte 5 (runes) + TypeScript + Vite
 | File | Ruolo / export principali |
 |---|---|
 | `types.ts` | Tipi dati persistiti (vedi §2) |
-| `db.svelte.ts` | Store reattivo `data` ($state) + IndexedDB `blank-out` v1. `loadAll()`, `uid()`, `nowIso()`, `newEpisode(partial)`, `saveEpisode(e)`, `deleteEpisode(id)`, `addEpisodes(list)`, `getEpisode(id)`, `activeEpisode()`, `saveMedication/deleteMedication`, `saveProphylaxis/deleteProphylaxis`, `saveQuestionnaire/deleteQuestionnaire`, `getDay(date)`, `saveDay(day)` (cancella il record se vuoto), `addCustomTrigger(label)`, `saveProfile()`, `exportBackup(settings): BackupFile`, `isBackup(x)`, `importBackup(b)` (clear + put in una transazione, abort su errore), `wipeAll()` |
+| `db.svelte.ts` | Store reattivo `data` ($state) + IndexedDB `blank-out` v1. `loadAll()`, `uid()`, `nowIso()`, `newEpisode(partial)`, `saveEpisode(e)`, `deleteEpisode(id)`, `addEpisodes(list)`, `getEpisode(id)`, `activeEpisode()`, `saveMedication/deleteMedication`, `saveProphylaxis/deleteProphylaxis`, `saveQuestionnaire/deleteQuestionnaire`, `getDay(date)`, `saveDay(day)` (cancella il record se vuoto), `addCustomTrigger(label)`, `saveProfile()`, `exportBackup(settings): BackupFile`, `isBackup(x)`, `importBackup(b)` (snapshot dell'input, clear + put in una transazione, abort su errore), `wipeAll()`. Le scritture aggiornano subito la memoria, si risolvono a transazione conclusa e **lanciano se falliscono**: chiamarle sempre con `trySave()`. Connessione chiusa dal browser (`terminated`) → riaperta alla scrittura successiva |
 | `settings.svelte.ts` | `Settings` in localStorage `blankout.settings` (merge con `defaults`). `settings`, `saveSettings()`, `replaceSettings(next)`, `applySettings()` (tema, testo grande, meta theme-color) |
 | `router.svelte.ts` | Router hash: `route {path, params}`, `go(path)`, `back(fallback)` |
 | `catalog.ts` | Cataloghi `Opt {id,label}` e soglie: `THRESHOLDS`, `QUICK_INTENSITY`, `intensityLevel(v)`, `LEVEL_LABEL`, `LOCATIONS SIDES QUALITIES SYMPTOMS AUTONOMIC AURAS TYPICAL_AURAS TRIGGERS DISABILITY EFFICACY`, `MedClass`, `MED_CLASSES` (+ gruppo MOH), `classLabel()`, `mohGroup()`, `KNOWN_ACUTE`, `KNOWN_PROPHYLAXIS`, `FREQUENCIES STOP_REASONS SIDE_EFFECTS`, `RED_FLAGS_URGENT/SOON`, `URGENT_MSG SOON_MSG DISCLAIMER CLASSIFY_NOTE`, **`CHECKIN`** (opzioni check-in), **`activityOf(c)`**, **`checkinDone(c)`**, **`flagOf(c, key)`** (chip sì/no), `PRODROMES`, `labelOf(list,id)` |
 | `clinic.ts` | Logica clinica pura. Date locali: `dayKey(d)`, `keyToDate(k)`, `addDays(k,n)`, `daysBetween(a,b)`, `rangeKeys(from,to)`, `episodeDays(e)`, `durationMin(e)`, `formatDuration(min)`. `classify(e)` (ICHD-3 per episodio, `CLASS_LABEL`), `isMigraineEpisode`, `computeStats(all,from,to)`, `mohStatus`, `computeAlerts`, `chronicStatus`, `periodStarts(days)`, `cycleCorrelation`, `midasGrade`, `hit6Impact`, `questionnaireDue`, `prophylaxisEfficacy`, `autoRedFlag`, `rankRecent`, `pendingEfficacy(episodes, now)` |
-| `episodes.svelte.ts` | Azioni UI con toast "Annulla": `clock` (tick 30 s), `startEpisode(start,intensity,copyFrom?)`, `endEpisode(e,onChangeTime?)`, `removeEpisode(e)`, `rankedMeds()`, `intakeFrom(m,time)`, `takeMed(m,target?,time?)` (apre un episodio se non ce n'è uno attivo), `rememberMed(m)`, `knownMedClass(name)`, `rankedTriggers()`, `daysSinceLast()`, `redFlagFor(e)` |
+| `episodes.svelte.ts` | Azioni UI con toast "Annulla": `clock` (tick 30 s), `startEpisode(start,intensity,copyFrom?)`, `endEpisode(e,onChangeTime?)`, `removeEpisode(e)` (non lanciano: restituiscono se il salvataggio è riuscito; `startEpisode` → `{episode, saved}`), `rankedMeds()`, `intakeFrom(m,time)`, `takeMed(m,target?,time?)` (apre un episodio se non ce n'è uno attivo), `rememberMed(m)` (lancia), `knownMedClass(name)`, `rankedTriggers()`, `daysSinceLast()`, `redFlagFor(e)` |
 | `meds.ts` | `COMMON_ACUTE_NAMES`, `COMMON_ACUTE`, `findKnownAcute(name)`, `medUseDays(episodes,name,now,days)` |
 | `analytics.ts` | Helper per Calendario/Statistiche/Report: `dayMarks`, `dayInfoMap`, `monthSpan`, `lastMonths`, `monthsIn`, `monthCells`, `rollingWindow`, `firstRecord`, `effectiveWindow`, `monthAxisPos`, `fmtDay fmtDayShort fmtTime fmt1 pct`, `tally`, `prevalentSide`, `checkinSummary`, `reportFactors` |
 | `profile.ts` | Profilo clinico: `SEX_OPTS HORMONAL_OPTS FAMILY_OPTS SMOKING_OPTS`, `normalizeProfile` (leggere SEMPRE il profilo con questa), `parseOnset`, `onsetAgeOf`, `profileLines`, `auraWithCombinedPill` |
-| `driveSync.ts` | Logica pura del sync Drive: `parseStoredToken`, `tokenUsable`, `tokenExpiry`, `shouldShowSyncBanner` (`BANNER_AFTER_MS` = 48 h), `fingerprint` |
+| `driveSync.ts` | Logica pura del sync Drive: `parseStoredToken`, `tokenUsable`, `tokenExpiry`, `shouldShowSyncBanner` (`BANNER_AFTER_MS` = 48 h), `fingerprint`; protezione dei backup esistenti: `HoldReason`, `isDiaryEmpty`, `activationHold`, `autoUploadDecision`, `shouldShowHoldBanner` |
 | `reminders.ts` | Notifiche locali: `notificationsSupported()`, `requestNotifications()`, `eveningMessage(now)`, `checkDailyReminder(now)`, `checkMorningReminder(now)`, `notifyPendingEfficacy(now)`, `startReminders()` |
-| `drive.svelte.ts` | Backup cifrato su Google Drive appDataFolder: stato `drive`, `prepareGoogle()`, `connectGoogle()`, `reauth()`, `backupNow()`, `backupFromTap()`, `startAutoBackup()`, `passwordProblem(pw,confirm)`, `enableAutoBackup(pw)`, `disconnect()`, `listBackups()`, `restore(fileId,pw)`, `applyRestore(b)` |
+| `drive.svelte.ts` | Backup cifrato su Google Drive appDataFolder: stato `drive`, `prepareGoogle()`, `connectGoogle()`, `ensureGoogle()` (popup solo se il token è scaduto), `reauth()`, `holdForWipe()`, `resumeWithLocalData()`, `holdBannerVisible()`, `backupNow()`, `backupFromTap()`, `startAutoBackup()`, `passwordProblem(pw,confirm)`, `enableAutoBackup(pw)`, `disconnect()`, `listBackups()`, `restore(fileId,pw)`, `applyRestore(b)` |
 | `crypto.ts` | PBKDF2-SHA256 (250k iter) → AES-GCM 256: `deriveKey`, `encryptJson`, `decryptJson`, `decryptWithKey`, `isEncryptedFile`, `WrongPasswordError`, `saveLocalKey/loadLocalKey/clearLocalKey` (CryptoKey non estraibile in IndexedDB `blank-out-keys`, store `keys`, chiave `backup`), `MIN_PASSWORD = 6` |
 | `csv.ts` | Export Excel-it (`;` + BOM): `localDateTime`, `episodesCsv`, `intakesCsv`, `downloadFile(name,content,type)` |
 | `migraineBuddy.ts` | Import CSV Migraine Buddy: `parseCsv(text)` (RFC 4180), `parseMed(raw)`, `parseMigraineBuddy(text): {episodes, skippedRows}` (lancia se non riconosciuto) |
 | `lock.svelte.ts` | Blocco dissuasivo a password (SHA-256 confrontato con hash fisso, flag in localStorage `blankout.unlocked`): `lock`, `tryUnlock(pw)` |
-| `ui.svelte.ts` | `toasts`, `toast(text, action?, ms)`, `dismiss(id)`, `haptic(ms)` |
+| `ui.svelte.ts` | `toasts`, `toast(text, action?, ms)`, `trySave(promise): Promise<boolean>` (avviso unico `SAVE_ERROR` se una scrittura fallisce), `runToastAction(t)`, `dismiss(id)`, `haptic(ms)` |
 | `config.ts` | `GOOGLE_CLIENT_ID` da `import.meta.env.VITE_GOOGLE_CLIENT_ID` (pubblico) |
 | `version.ts` | `APP_VERSION = '1.0.0'` (allineare a package.json) |
-| `*.test.ts` | `clinic.test.ts` (classify, MOH, metriche, questionari), `migraineBuddy.test.ts`, `driveSync.test.ts`, `report.test.ts` |
+| `*.test.ts` | `clinic.test.ts` (classify, MOH, metriche, questionari), `migraineBuddy.test.ts`, `driveSync.test.ts`, `report.test.ts`, `db.svelte.test.ts` (import di backup vecchi e con proxy, scritture fallite, riapertura; `fake-indexeddb`), `drive.svelte.test.ts` (protezione dei backup con un Google finto) |
+| `src/test/client-env.ts` | Ambiente vitest: come node, ma compila i `.svelte.ts` per il client (proxy `$state` veri) |
 
 ### `src/lib/advisor/` (tutto on-device)
 | File | Ruolo / export |
@@ -107,7 +108,7 @@ PWA offline-first, diario del mal di testa. Svelte 5 (runes) + TypeScript + Vite
 |---|---|
 | IndexedDB `blank-out` v1 | store `episodes`, `medications`, `prophylaxis`, `questionnaires` (keyPath `id`), `days` (keyPath `date`), `meta` (chiavi `customTriggers`, `profile`: `Profile` tutto facoltativo — `name? birthYear? sex? hormonal? hormonalNote? onsetAge?/onsetYear? familyHistory? smoking?` — letto sempre via `normalizeProfile`) |
 | IndexedDB `blank-out-keys` | chiave AES del backup Drive |
-| localStorage | `blankout.settings` (Settings), `blankout.drive` (stato Drive senza token; ora anche `pendingSince`, `syncedHash`, `account`), `blankout.drive.token`, `blankout.weather` (cache meteo), `blankout.unlocked` |
+| localStorage | `blankout.settings` (Settings), `blankout.drive` (stato Drive senza token; con `pendingSince`, `syncedHash`, `account`, `syncedEmpty`, `hold`), `blankout.drive.token`, `blankout.weather` (cache meteo), `blankout.unlocked` |
 
 Le scritture passano da `$state.snapshot()` (un proxy $state dà DataCloneError). La UI legge sempre da `data` in memoria.
 
@@ -123,7 +124,7 @@ Le scritture passano da `$state.snapshot()` (un proxy $state dà DataCloneError)
 - **Check-in giornaliero**: `CheckIn.svelte` → `pick()/flip()/Chips onchange` → `save(campo)` → `saveDay({...getDay(date) ?? {date}, checkin: {...c, times: {...times, [campo]: ora}, at: ora}})`. `at` viene riscritto a ogni modifica; `times[campo]` solo per il campo toccato (tolto se la riga viene deselezionata). Da Home (oggi) o dal foglio del Calendario (oggi e giorni passati, mai futuri). I promemoria guardano solo il check-in di oggi.
 - **Pipeline Assistente**: `AdvisorContext` costruito in Home/Assistant da `data` (+ `loadCachedWeather()` se `weatherEnabled`) → `buildTimeline(ctx)` → `personalTriggers` / `forecast` / `riskFactorsToday` → `coach.dailyPlan(ctx, fc, trig, factors)` (Home, se nessun episodio attivo; altrimenti `attackPlan`) e `weeklyGoals(ctx, trig)` (Assistant). Assistant inoltre: `overallDiagnosis` → `recommendations`, `findPatterns`. Tutto `$derived`: si ricalcola a ogni modifica dei dati.
 - **Promemoria** (`reminders.ts`): `startReminders()` dopo `loadAll()`; controllo immediato + `setInterval(tick, 60000)`. `tick` = `checkMorningReminder` (dopo `morningReminderTime`, entro 4 h, solo se manca `checkin.sleep`, una volta al giorno via `lastMorningReminderDate`) + `checkDailyReminder` (dopo `reminderTime`, una volta al giorno, testo da `eveningMessage()`; null se giornata registrata e `checkin.stress` presente) + `notifyPendingEfficacy` (set in memoria). Notifiche via `reg.showNotification`; click gestito da `public/sw-notify.js`.
-- **Drive sync** (`drive.svelte.ts`): attivazione con password → chiave derivata salvata localmente. `startAutoBackup()` osserva `data` con `$effect.root` (JSON diff) → debounce 20 s → `backupNow()` → `encryptJson` → upload di `blank-out-backup.enc.json` + snapshot giornaliero `blank-out-YYYY-MM-DD.enc.json` (tenuti 7). Flush su `visibilitychange: hidden` e `online`; backup all'avvio solo se i dati differiscono dall'ultimo backup (`fingerprint` vs `syncedHash`). Stato persistito: `pendingSince/syncedHash/account`; riautenticazione con `login_hint` e `prompt: ''`. Token scaduto → `drive.needsReauth`; il banner in Home compare solo dopo 48 h di modifiche non sincronizzate (`shouldShowSyncBanner`). Limite: senza backend non c'è refresh token; il popup GIS si apre solo dentro un tocco (`backupFromTap`, `reauth`). Ripristino: `listBackups` → `restore` → `applyRestore`.
+- **Drive sync** (`drive.svelte.ts`): attivazione con password → chiave derivata salvata localmente. `startAutoBackup()` osserva `data` con `$effect.root` (JSON diff) → debounce 20 s → `backupNow()` → `encryptJson` → upload di `blank-out-backup.enc.json` + snapshot giornaliero `blank-out-YYYY-MM-DD.enc.json` (tenuti 7). Flush su `visibilitychange: hidden` e `online`; backup all'avvio solo se i dati differiscono dall'ultimo backup (`fingerprint` vs `syncedHash`). Stato persistito: `pendingSince/syncedHash/account`; riautenticazione con `login_hint` e `prompt: ''`. Token scaduto → `drive.needsReauth`; il banner in Home compare solo dopo 48 h di modifiche non sincronizzate (`shouldShowSyncBanner`). Limite: senza backend non c'è refresh token; il popup GIS si apre solo dentro un tocco (`backupFromTap`, `reauth`). Ripristino: `listBackups` → `restore` → `applyRestore`. **Protezione dei backup esistenti**: `drive.hold` (persistito) sospende gli invii automatici finché l'utente non sceglie nella card di Backup tra ripristinare da Drive e `resumeWithLocalData()`. Motivi: `scelta` (attivazione con backup già su Drive: `enableAutoBackup` li elenca prima di attivarsi), `cancellati` ("Cancella tutti i dati", `holdForWipe`), `vuoto` (diario senza episodi, giorni, questionari né profilassi sopra un backup che non era vuoto; subito all'avvio, altrimenti dopo il debounce). Con modifiche ferme da 48 h la Home rimanda a Backup (`holdBannerVisible`).
 - **Import Migraine Buddy** (`Backup.svelte`): `parseMigraineBuddy(text)` usa solo la tabella attacchi (intestazione `#`, "Iniziato"…), ora locale + offset, durata → `end`, mappa zone/sintomi/trigger/farmaci con efficacia, il resto in `notes`. Deduplica per minuto di inizio (`iso.slice(0,16)`), anteprima, poi `addEpisodes()` + `rememberMed()` per i farmaci.
 - **Report medico** (`Report.svelte`): riga profilo (`profileLines`), nota aura + estroprogestinico (`auraWithCombinedPill`), risposta ai farmaci completa/parziale/nessuna, tempo all'assunzione (`intakeDelayMin`, `intakeTimingByDrug`, % entro 1 h), giorni con attività ridotta, durata mediana dell'aura (`auraDurationSummary`), sezione "Check-in giornaliero" (`checkinSummary`: aderenza; con ≥14 check-in quote sonno/stress e fattori `personalTriggers` con basis misto/personale e rr ≥ 1.2 con IC 90%; niente previsione). Profilo modificabile in Settings → Profilo.
 - **Routing**: hash (`#/path?query`); `App.svelte` sceglie il componente, fallback Home; `go()`/`back()`.
@@ -187,20 +188,20 @@ Nota: gli id di `personalTriggers`/`riskFactorsToday`/coach sono "per fattore" (
 
 ## 5. Ricette rapide
 
-- **Comandi** (PowerShell o Bash): `npx vitest run` (67 test, 6 file al 2026-11-24), `npx svelte-check` (0 errori, **2 warning preesistenti**: `TimeChips.svelte:12` `unset` e `Episode.svelte:18` `ep`, `state_referenced_locally` — ignorarli), `npx vite build`, `npm run dev`.
+- **Comandi** (PowerShell o Bash): `npx vitest run` (91 test, 8 file al 2026-12-22), `npx svelte-check` (0 errori, **2 warning preesistenti**: `TimeChips.svelte:12` `unset` e `Episode.svelte:18` `ep`, `state_referenced_locally` — ignorarli), `npx vite build`, `npm run dev`.
 - **Nuova impostazione**: campo in `Settings` + `defaults` (`settings.svelte.ts`; il merge con i default copre gli utenti esistenti) → UI in `Settings.svelte` con `Toggle`/input + `saveSettings()` → eventuale passo in `Onboarding.svelte`. Viaggia già nel backup (`exportBackup(settings)`).
 - **Nuova route**: componente in `src/routes/`, voce in `routes` di `App.svelte`, link (tab in `tabs` o voce in `More.svelte`), `PageHeader` con `fallback`. Parametri via `route.params` (la pagina si ricrea al cambio query).
 - **Nuova opzione di catalogo**: aggiungere un `Opt` in `catalog.ts`; gli id sono persistiti: non rinominarli (eventualmente mappare in lettura). Per i trigger considerare `TRIGGER_RULES` in `migraineBuddy.ts`.
 - **Nuovo campo persistito**: tipo opzionale in `types.ts` (i record vecchi non lo hanno); per `Episode` aggiungere il default in `newEpisode()` (usato anche da `importBackup`). Nessuna migrazione IndexedDB serve finché non cambiano gli store.
-- **Nuovo test**: `src/**/*.test.ts`, ambiente `node` (niente DOM/IndexedDB): testare funzioni pure (`clinic`, `advisor/*`, `migraineBuddy`). Moduli `.svelte.ts` con $state funzionano se non toccano `window`.
+- **Nuovo test**: `src/**/*.test.ts`, ambiente `src/test/client-env.ts` (node senza DOM; per IndexedDB importare `fake-indexeddb/auto`): testare funzioni pure (`clinic`, `advisor/*`, `migraineBuddy`). I moduli `.svelte.ts` funzionano se non toccano `window` (o con globali finti, vedi `drive.svelte.test.ts`); per usare `$state` nel test chiamarlo `*.svelte.test.ts`.
 - **Gotcha**: ambiente Windows (Git Bash + PowerShell 5.1; file con CRLF/LF, avvisi git innocui); nello strumento Bash gli heredoc con apostrofi (frequenti in italiano) si rompono → usare Edit/Write; testi UI con apostrofo tipografico `’` dentro stringhe `'...'`; date sempre come chiavi locali `dayKey()` (mai `toISOString().slice(0,10)`); `$state.snapshot` prima di IndexedDB; il popup Google deve partire dentro un gesto utente.
 
 ---
 
-## 6. Stato attuale e lavori aperti (2026-11-24)
+## 6. Stato attuale e lavori aperti (2026-12-22)
 
-### Lavoro non committato (working tree su `dd95116`)
-`git diff --stat`: 12 file, +253/−37; non tracciati: `public/sw-notify.js`, `CLAUDE.md`, CSV Migraine Buddy.
+### Ultime modifiche (tutte committate)
+- **2026-12-22, affidabilità dei dati**: ripristino da Drive (DataCloneError), protezione dei backup esistenti, errori di scrittura segnalati, test di `importBackup`.
 - **Movimento a 4 livelli** (`types.ts` `Activity`, `catalog.ts` `CHECKIN.activity` + `activityOf`, `CheckIn.svelte` riga con hint): feature `no_exercise` (dose 1/0.5/0), `exercise_intensa`, `exercise_intensa_ieri` (forecast); `no_exercise` e `exercise_intensa` in `LIT`/`personalTriggers`/`riskFactorsToday`; `coach.ts` `ACTIONS.exercise_intensa`, `FACTOR_ORDER`, `MODIFIABLE`, goal `movimento` (moderata/intensa). Test in `ml.test.ts` (`describe('movimento')`, 4 test).
 - **Pannello info** nel check-in (pulsante ⓘ): quando (mattino sonno + prodromi, sera il resto) e come compilarlo.
 - **Promemoria mattino + sera**: `morningReminderEnabled/Time/lastMorningReminderDate` (default 08:30, off), finestra 4 h, solo se manca il sonno; sera con messaggio contestuale `eveningMessage()`. Settings: nuova card "Promemoria"; Onboarding: "Sì" attiva entrambi e chiede le due ore.
@@ -217,7 +218,8 @@ Nota: gli id di `personalTriggers`/`riskFactorsToday`/coach sono "per fattore" (
 - **(d)** Utenti esistenti: `morningReminderEnabled` resta `false` (default) anche se avevano attivo il serale; serve attivarlo a mano in Impostazioni (o una migrazione).
 - **(e)** Check-in dei giorni passati — RISOLTO 2026-11-24: dal foglio del giorno nel Calendario (oggi e passato, non futuro).
 - **(f)** I fattori nel report usano tutta la storia, non solo il periodo del report.
-- **Dati utente**: `MigraineBuddy_20260819_20261117_*.csv` nella radice è un'esportazione reale dell'utente: **non committarlo mai** (ora `.gitignore` esclude `*.csv`, `.env`, `.env.*`; usare comunque `git add` con percorsi espliciti).
+- **Dati utente**: `MigraineBuddy_*.csv` nella radice è un'esportazione reale dell'utente: **non committarlo mai** (ora `.gitignore` esclude `*.csv`, `.env`, `.env.*`; usare comunque `git add` con percorsi espliciti). Nei test solo dati inventati.
+- **(g)** Drive: nessuna sincronizzazione tra più dispositivi (vince l'ultimo che invia).
 
 ---
 

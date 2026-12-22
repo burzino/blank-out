@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { dismiss, toasts } from '../lib/ui.svelte';
+  import { runToastAction, toasts } from '../lib/ui.svelte';
 </script>
 
 <div class="toasts" aria-live="polite">
@@ -7,7 +7,7 @@
     <div class="toast fade">
       <span class="grow">{t.text}</span>
       {#if t.action}
-        <button class="btn link" onclick={() => { t.action!.run(); dismiss(t.id); }}>{t.action.label}</button>
+        <button class="btn link" onclick={() => runToastAction(t)}>{t.action.label}</button>
       {/if}
     </div>
   {/each}

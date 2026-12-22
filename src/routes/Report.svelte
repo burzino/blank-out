@@ -8,7 +8,7 @@
   import { data, saveProfile } from '../lib/db.svelte';
   import { clock } from '../lib/episodes.svelte';
   import { settings } from '../lib/settings.svelte';
-  import { haptic } from '../lib/ui.svelte';
+  import { haptic, trySave } from '../lib/ui.svelte';
   import MonthGrid from '../components/MonthGrid.svelte';
   import PageHeader from '../components/PageHeader.svelte';
 
@@ -105,7 +105,7 @@
   function setName(v: string) {
     data.profile.name = v;
     clearTimeout(nameTimer);
-    nameTimer = setTimeout(saveProfile, 400);
+    nameTimer = setTimeout(() => trySave(saveProfile()), 400);
   }
   const delta = (a: number, b?: number) => (b == null ? '' : ` (prima ${b}, ${a - b > 0 ? '+' : ''}${a - b})`);
 </script>

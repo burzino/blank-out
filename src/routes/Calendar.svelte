@@ -6,7 +6,7 @@
   import { clock } from '../lib/episodes.svelte';
   import { go } from '../lib/router.svelte';
   import { settings } from '../lib/settings.svelte';
-  import { haptic, toast } from '../lib/ui.svelte';
+  import { haptic, toast, trySave } from '../lib/ui.svelte';
   import type { DayInfo, Episode } from '../lib/types';
   import CheckIn from '../components/CheckIn.svelte';
   import Icon from '../components/Icon.svelte';
@@ -75,7 +75,7 @@
     // Il primo giorno del ciclo è anche un giorno di flusso
     if (field === 'periodStart' && next.periodStart) next.period = true;
     if (field === 'period' && !next.period) next.periodStart = false;
-    await saveDay(next);
+    await trySave(saveDay(next));
     haptic();
   }
 
@@ -90,9 +90,9 @@
       start = new Date(end.getTime() - 2 * 3600000);
     }
     const e = newEpisode({ start: start.toISOString(), end: end.toISOString(), intensity: 5 });
-    await saveEpisode(e);
+    const saved = await trySave(saveEpisode(e));
     haptic();
-    toast('Episodio aggiunto', { label: 'Annulla', run: () => deleteEpisode(e.id) });
+    if (saved) toast('Episodio aggiunto', { label: 'Annulla', run: () => deleteEpisode(e.id) });
     sheetOpen = false;
     go('/episode?id=' + e.id);
   }

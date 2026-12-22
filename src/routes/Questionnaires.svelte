@@ -2,7 +2,7 @@
   import { addDays, computeStats, dayKey, hit6Impact, midasGrade, questionnaireDue } from '../lib/clinic';
   import { data, deleteQuestionnaire, saveQuestionnaire, uid } from '../lib/db.svelte';
   import type { Questionnaire } from '../lib/types';
-  import { haptic, toast } from '../lib/ui.svelte';
+  import { haptic, toast, trySave } from '../lib/ui.svelte';
   import PageHeader from '../components/PageHeader.svelte';
 
   type QType = 'midas' | 'hit6';
@@ -42,6 +42,7 @@
   let step = $state(0);
   let answers = $state<(number | null)[]>([]);
   let result = $state<Questionnaire | null>(null);
+  let resultSaved = $state(true);
   let numInput = $state<number | null>(null);
   let diaryA = $state(0);
 
@@ -95,7 +96,7 @@
       const score = ans.reduce((s, x) => s + x, 0);
       q = { id: uid(), type: 'hit6', date: dayKey(new Date()), answers: ans, score };
     }
-    await saveQuestionnaire(q);
+    resultSaved = await trySave(saveQuestionnaire(q));
     haptic(20);
     result = q;
     mode = null;
@@ -115,9 +116,9 @@
 
   async function remove(q: Questionnaire) {
     const before = $state.snapshot(q);
-    await deleteQuestionnaire(q.id);
+    const saved = await trySave(deleteQuestionnaire(q.id));
     haptic();
-    toast('Questionario eliminato', { label: 'Annulla', run: () => saveQuestionnaire(before) });
+    if (saved) toast('Questionario eliminato', { label: 'Annulla', run: () => saveQuestionnaire(before) });
     if (result?.id === q.id) result = null;
   }
 </script>
@@ -185,7 +186,7 @@
 
     {#if result}
       <section class="card result fade">
-        <p class="small muted">{result.type === 'midas' ? 'MIDAS' : 'HIT-6'} · salvato</p>
+        <p class="small muted">{result.type === 'midas' ? 'MIDAS' : 'HIT-6'} · {resultSaved ? 'salvato' : 'non salvato'}</p>
         <p class="score num">{result.score}</p>
         <p><strong>{describe(result)}</strong></p>
         <button class="btn block" onclick={() => (result = null)}>Fatto</button>

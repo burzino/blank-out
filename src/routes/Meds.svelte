@@ -4,7 +4,7 @@
   import { clock, rememberMed } from '../lib/episodes.svelte';
   import { COMMON_ACUTE, findKnownAcute, medUseDays } from '../lib/meds';
   import type { Medication } from '../lib/types';
-  import { haptic, toast } from '../lib/ui.svelte';
+  import { haptic, toast, trySave } from '../lib/ui.svelte';
   import PageHeader from '../components/PageHeader.svelte';
 
   const active = $derived(data.medications.filter((m) => !m.archived));
@@ -29,7 +29,7 @@
   }
 
   async function addKnown(k: { name: string; cls: MedClass; dose: string }) {
-    await rememberMed(k);
+    if (!(await trySave(rememberMed(k)))) return;
     haptic();
     const added = data.medications.find((m) => m.name === k.name);
     toast(`${k.name} aggiunto`, added ? { label: 'Annulla', run: () => deleteMedication(added.id) } : undefined);
@@ -44,9 +44,9 @@
     }
     const k = findKnownAcute(n);
     const m: Medication = { id: uid(), name: k?.name ?? n, cls: k?.cls ?? cls, dose: dose.trim() || undefined };
-    await saveMedication(m);
+    const saved = await trySave(saveMedication(m));
     haptic();
-    toast(`${m.name} aggiunto`, { label: 'Annulla', run: () => deleteMedication(m.id) });
+    if (saved) toast(`${m.name} aggiunto`, { label: 'Annulla', run: () => deleteMedication(m.id) });
     name = '';
     dose = '';
   }
@@ -55,22 +55,22 @@
   function update(m: Medication, patch: Partial<Medication>) {
     const next = { ...$state.snapshot(m), ...patch };
     if (patch.name !== undefined && !patch.name.trim()) return;
-    saveMedication(next);
+    void trySave(saveMedication(next));
   }
 
   async function setArchived(m: Medication, value: boolean) {
     const before = $state.snapshot(m);
-    await saveMedication({ ...before, archived: value });
+    const saved = await trySave(saveMedication({ ...before, archived: value }));
     haptic();
-    toast(value ? `${m.name} archiviato` : `${m.name} ripristinato`, { label: 'Annulla', run: () => saveMedication(before) });
+    if (saved) toast(value ? `${m.name} archiviato` : `${m.name} ripristinato`, { label: 'Annulla', run: () => saveMedication(before) });
     if (editing === m.id) editing = null;
   }
 
   async function remove(m: Medication) {
     const before = $state.snapshot(m);
-    await deleteMedication(m.id);
+    const saved = await trySave(deleteMedication(m.id));
     haptic();
-    toast(`${m.name} eliminato`, { label: 'Annulla', run: () => saveMedication(before) });
+    if (saved) toast(`${m.name} eliminato`, { label: 'Annulla', run: () => saveMedication(before) });
     if (editing === m.id) editing = null;
   }
 </script>

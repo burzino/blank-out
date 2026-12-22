@@ -42,6 +42,56 @@ export function tokenExpiry(expiresIn: number | string | undefined, now: number)
   return now + (Number.isFinite(s) && s > 0 ? s : 3600) * 1000;
 }
 
+// ---- Protezione dei backup già su Drive ----
+
+/**
+ * Perché il backup automatico è sospeso (finché l'utente non sceglie):
+ * - 'scelta': appena attivato su questo dispositivo, ma su Drive c'erano già dei backup;
+ * - 'cancellati': l'utente ha cancellato tutti i dati del dispositivo;
+ * - 'vuoto': il diario risulta vuoto mentre su Drive c'è un backup che non lo era.
+ */
+export type HoldReason = 'scelta' | 'cancellati' | 'vuoto';
+
+export interface DiaryContent {
+  episodes: readonly unknown[];
+  days: readonly unknown[];
+  questionnaires: readonly unknown[];
+  prophylaxis: readonly unknown[];
+}
+
+/** Diario senza nulla di registrato. Farmaci personali e profilo non contano: si creano già nell'introduzione. */
+export function isDiaryEmpty(d: DiaryContent): boolean {
+  return !d.episodes.length && !d.days.length && !d.questionnaires.length && !d.prophylaxis.length;
+}
+
+/** All'attivazione: con backup già presenti su Drive non si invia nulla prima che l'utente scelga. */
+export function activationHold(existingBackups: number): HoldReason | null {
+  return existingBackups > 0 ? 'scelta' : null;
+}
+
+export interface AutoUploadInput {
+  hold: HoldReason | null | undefined;
+  empty: boolean; // il diario di questo dispositivo è vuoto (isDiaryEmpty)
+  syncedEmpty: boolean; // anche l'ultimo backup inviato o ripristinato da qui era vuoto
+  remoteExists: boolean | null; // c'è un backup su Drive? null = non ancora verificato
+}
+
+/**
+ * Cosa fare di un invio automatico: 'invia'; 'sospeso' (in attesa dell'utente); 'proteggi' (diario vuoto sopra
+ * un backup buono: sospendere); 'verifica' (prima controllare se su Drive c'è già un backup).
+ */
+export function autoUploadDecision(i: AutoUploadInput): 'invia' | 'sospeso' | 'proteggi' | 'verifica' {
+  if (i.hold) return 'sospeso';
+  if (!i.empty || i.syncedEmpty) return 'invia';
+  if (i.remoteExists === null) return 'verifica';
+  return i.remoteExists ? 'proteggi' : 'invia';
+}
+
+/** Avviso in Home "backup sospeso": come shouldShowSyncBanner, ma solo se c'è qualcosa da salvare. */
+export function shouldShowHoldBanner(i: { enabled: boolean; hasKey: boolean; hold: HoldReason | null | undefined; empty: boolean; pendingSince: string | null | undefined; now: number }): boolean {
+  return !!i.hold && !i.empty && shouldShowSyncBanner({ enabled: i.enabled, hasKey: i.hasKey, needsReauth: true, pendingSince: i.pendingSince, now: i.now });
+}
+
 export interface BannerInput {
   enabled: boolean;
   hasKey: boolean;

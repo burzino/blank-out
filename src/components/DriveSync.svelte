@@ -4,15 +4,16 @@
   import {
     applyRestore,
     backupFromTap,
-    connectGoogle,
     disconnect,
     drive,
     enableAutoBackup,
+    ensureGoogle,
     listBackups,
     passwordProblem,
     prepareGoogle,
     reauth,
     restore,
+    resumeWithLocalData,
     type DriveBackupInfo
   } from '../lib/drive.svelte';
   import type { BackupFile } from '../lib/types';
@@ -58,11 +59,12 @@
     setupError = '';
     busy = true;
     try {
-      const ok = await enableAutoBackup(pw); // il popup Google parte subito, dentro il tocco
+      const res = await enableAutoBackup(pw); // il popup Google parte subito, dentro il tocco
       pw = pw2 = '';
       setupOpen = false;
       haptic(20);
-      toast(ok ? 'Backup automatico attivo' : 'Backup attivo: il primo invio verrà ritentato');
+      // 'scelta': su Drive ci sono già backup, la card mostra le due possibilità
+      if (res !== 'scelta') toast(res === 'attivo' ? 'Backup automatico attivo' : 'Backup attivo: il primo invio verrà ritentato');
     } catch (e) {
       setupError = drive.connected ? errText(e) : 'Collegamento a Google non completato. Riprova quando vuoi.';
     } finally {
@@ -78,6 +80,35 @@
     } catch {
       toast('Collegamento a Google non completato');
     }
+  }
+
+  // ---- Backup sospeso: scelta tra il backup su Drive e i dati di questo dispositivo ----
+  const HOLD_TEXT = {
+    scelta: 'Su Google Drive c’è già un backup del diario. Non ho inviato né sostituito nulla: scegli tu come continuare.',
+    cancellati: 'Hai cancellato i dati di questo dispositivo, quindi il backup automatico è in pausa. Il backup su Google Drive non è stato toccato.',
+    vuoto: 'Il diario su questo dispositivo è risultato vuoto, quindi il backup automatico è in pausa per non sostituire quello su Google Drive.'
+  };
+  let confirmLocal = $state(false);
+  let restoreCard = $state<HTMLElement>();
+
+  async function keepLocal() {
+    busy = true;
+    try {
+      const ok = await resumeWithLocalData(); // il popup Google, se serve, parte subito
+      confirmLocal = false;
+      haptic(20);
+      toast(ok ? 'Backup automatico attivo' : 'Backup attivo: l’invio verrà ritentato');
+    } catch {
+      toast('Collegamento a Google non completato: il backup resta in pausa');
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function restoreInstead() {
+    confirmLocal = false;
+    await openRestore();
+    restoreCard?.scrollIntoView({ block: 'start' });
   }
 
   async function relink() {
@@ -103,7 +134,8 @@
   let files = $state<DriveBackupInfo[]>([]);
   let chosen = $state<DriveBackupInfo | null>(null);
   let rpw = $state('');
-  let pending = $state<BackupFile | null>(null);
+  // raw: il backup va passato a IndexedDB così com'è (un proxy $state darebbe DataCloneError)
+  let pending = $state.raw<BackupFile | null>(null);
   let restoreError = $state('');
   let loading = $state(false);
 
@@ -120,7 +152,7 @@
     restoreError = '';
     loading = true;
     try {
-      await connectGoogle(); // primo await: il popup nasce dal tocco
+      await ensureGoogle(); // primo await: il popup nasce dal tocco
       files = await listBackups();
       step = 'list';
     } catch (e) {
@@ -178,7 +210,9 @@
     {#if active}
       <p class="small muted">Cifrato con la tua password, in una cartella nascosta del tuo Drive.</p>
       <p class="status" aria-live="polite">
-        {#if drive.syncing}
+        {#if drive.hold}
+          Backup automatico in pausa.
+        {:else if drive.syncing}
           In corso…
         {:else if drive.lastSyncAt}
           Ultimo backup: {when(drive.lastSyncAt)}
@@ -186,11 +220,33 @@
           Nessun backup ancora inviato.
         {/if}
       </p>
-      {#if drive.lastError && !drive.syncing}
+      {#if drive.hold}
+        <div class="alert" role="status">
+          <p class="small" style="margin:0">{HOLD_TEXT[drive.hold]}</p>
+        </div>
+        {#if confirmLocal}
+          <div class="alert danger fade">
+            <strong>Sostituire il backup su Google Drive?</strong>
+            <p class="small">
+              Il backup più recente verrà sostituito con i dati di questo dispositivo{data.episodes.length ? ` (${data.episodes.length} ${data.episodes.length === 1 ? 'episodio' : 'episodi'})` : ', dove ora non c’è nessun episodio'}.
+            </p>
+            <div class="stack">
+              <button class="btn block danger-btn" onclick={keepLocal} disabled={busy}>{busy ? 'Invio…' : 'Sostituisci e riattiva il backup'}</button>
+              <button class="btn block" onclick={() => (confirmLocal = false)} disabled={busy}>Lascia stare</button>
+            </div>
+          </div>
+        {/if}
+      {/if}
+      {#if drive.lastError && !drive.syncing && !drive.hold}
         <p class="alert small" style="margin:0 0 12px">{drive.lastError}</p>
       {/if}
       <div class="stack">
-        {#if drive.needsReauth}
+        {#if drive.hold}
+          {#if !confirmLocal}
+            <button class="btn primary block" onclick={restoreInstead} disabled={loading}>{loading ? 'Collegamento…' : 'Ripristina il backup da Google Drive'}</button>
+            <button class="btn block" onclick={() => (confirmLocal = true)}>Riattiva con i dati di questo dispositivo</button>
+          {/if}
+        {:else if drive.needsReauth}
           <button class="btn primary block" onclick={relink}>Ricollega Google</button>
         {:else}
           <button class="btn block" onclick={runNow} disabled={drive.syncing}>Esegui ora</button>
@@ -230,7 +286,7 @@
     {/if}
   </section>
 
-  <section class="card">
+  <section class="card" bind:this={restoreCard}>
     <h3 style="margin-top:0">Ripristina da Google Drive</h3>
     {#if step === 'closed'}
       <p class="small muted">Utile su un telefono nuovo: recupera il diario dal tuo backup cifrato.</p>

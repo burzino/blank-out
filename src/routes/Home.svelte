@@ -5,12 +5,12 @@
   import { clock, daysSinceLast, endEpisode, takeMed } from '../lib/episodes.svelte';
   import { go, route } from '../lib/router.svelte';
   import { settings } from '../lib/settings.svelte';
-  import { haptic, toast } from '../lib/ui.svelte';
+  import { haptic, toast, trySave } from '../lib/ui.svelte';
   import type { Episode, MedIntake } from '../lib/types';
   import LogSheet from '../components/LogSheet.svelte';
   import MedPicker from '../components/MedPicker.svelte';
   import Sheet from '../components/Sheet.svelte';
-  import { reauth, syncBannerVisible } from '../lib/drive.svelte';
+  import { holdBannerVisible, reauth, syncBannerVisible } from '../lib/drive.svelte';
   import CheckIn from '../components/CheckIn.svelte';
   import { forecast, riskFactorsToday } from '../lib/advisor/forecast';
   import { personalTriggers } from '../lib/advisor/triggers';
@@ -68,13 +68,13 @@
     const copy: Episode = JSON.parse(JSON.stringify(e));
     const med = copy.meds.find((x) => x.id === m.id);
     if (med) med.efficacy = value as MedIntake['efficacy'];
-    await saveEpisode(copy);
+    if (!(await trySave(saveEpisode(copy)))) return;
     haptic();
     toast('Grazie, annotato', { label: 'Annulla', run: () => saveEpisode(e) });
   }
 
   async function markFree() {
-    await saveDay({ ...(getDay(today) ?? { date: today }), headacheFree: true });
+    if (!(await trySave(saveDay({ ...(getDay(today) ?? { date: today }), headacheFree: true })))) return;
     haptic();
     toast('Giornata segnata senza mal di testa', { label: 'Annulla', run: () => saveDay({ ...getDay(today)!, headacheFree: false }) });
   }
@@ -129,6 +129,9 @@
     </div>
   {/if}
 
+  {#if holdBannerVisible()}
+    <a class="card nav" href="#/backup"><span class="grow">Il backup automatico su Drive è in pausa (i dati sono al sicuro qui) · <strong>tocca per scegliere come riprendere</strong></span><span aria-hidden="true">›</span></a>
+  {/if}
   {#if syncBannerVisible()}
     <button class="card nav sync" onclick={() => reauth().then((ok) => ok && toast('Backup salvato su Google Drive'), () => toast('Collegamento a Google non completato'))}>
       <span class="grow">Il backup su Drive è da aggiornare (i dati sono al sicuro qui) · <strong>tocca per ricollegare Google</strong></span><span aria-hidden="true">›</span>

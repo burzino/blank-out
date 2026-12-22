@@ -2,11 +2,12 @@
   import { dayKey } from '../lib/clinic';
   import { downloadFile, episodesCsv, intakesCsv } from '../lib/csv';
   import { addEpisodes, data, exportBackup, importBackup, isBackup, wipeAll } from '../lib/db.svelte';
+  import { drive, holdForWipe } from '../lib/drive.svelte';
   import { rememberMed } from '../lib/episodes.svelte';
   import { parseMigraineBuddy } from '../lib/migraineBuddy';
   import { replaceSettings, saveSettings, settings, type Settings } from '../lib/settings.svelte';
   import type { BackupFile, Episode } from '../lib/types';
-  import { haptic, toast } from '../lib/ui.svelte';
+  import { haptic, toast, trySave } from '../lib/ui.svelte';
   import Icon from '../components/Icon.svelte';
   import PageHeader from '../components/PageHeader.svelte';
 
@@ -87,7 +88,7 @@
     try {
       await importBackup(b);
     } catch {
-      importError = 'Ripristino non riuscito: il file è danneggiato. I dati attuali non sono stati modificati.';
+      importError = 'Ripristino non riuscito: il file è danneggiato o manca spazio. I dati attuali non sono stati modificati.';
       pending = null;
       return;
     }
@@ -128,13 +129,13 @@
     const { add } = mbPending;
     try {
       await addEpisodes(add);
-      const meds = new Map(add.flatMap((x) => x.meds).map((m) => [m.name.toLowerCase(), m]));
-      for (const m of meds.values()) await rememberMed({ name: m.name, cls: m.cls });
     } catch {
-      mbError = 'Importazione non riuscita.';
+      mbError = 'Importazione non riuscita: nessun attacco è stato aggiunto. Forse manca spazio sul dispositivo.';
       mbPending = null;
       return;
     }
+    const meds = new Map(add.flatMap((x) => x.meds).map((m) => [m.name.toLowerCase(), m]));
+    for (const m of meds.values()) await trySave(rememberMed({ name: m.name, cls: m.cls }));
     mbPending = null;
     haptic(20);
     toast(`${add.length} ${add.length === 1 ? 'attacco importato' : 'attacchi importati'}`);
@@ -143,17 +144,30 @@
   // ---- Cancella tutto ----
   let wipeOpen = $state(false);
   let wipeText = $state('');
+  let wipeError = $state('');
   const wipeOk = $derived(wipeText.trim().toUpperCase() === 'CANCELLA');
 
   async function confirmWipe() {
     if (!wipeOk) return;
-    await wipeAll();
+    wipeError = '';
+    const resume = holdForWipe(); // prima di cancellare: il diario vuoto non deve arrivare su Drive
+    try {
+      await wipeAll();
+    } catch {
+      resume();
+      wipeError = 'Cancellazione non riuscita: i dati sono ancora qui. Riprova.';
+      return;
+    }
     settings.lastBackupAt = null;
     saveSettings();
     wipeText = '';
     wipeOpen = false;
     haptic(30);
-    toast('Tutti i dati sono stati cancellati');
+    toast(
+      drive.enabled
+        ? 'Tutti i dati sono stati cancellati. Il backup automatico su Google Drive è in pausa: puoi riattivarlo da questa pagina.'
+        : 'Tutti i dati sono stati cancellati'
+    );
   }
   import DriveSync from '../components/DriveSync.svelte';
 </script>
@@ -249,13 +263,15 @@
       <div class="alert danger fade" style="margin:0">
         <strong>Non si può annullare.</strong>
         <p class="small">Se non hai un backup, i dati andranno persi per sempre. Per confermare scrivi <strong>CANCELLA</strong>.</p>
+        {#if drive.enabled}<p class="small">Il backup su Google Drive non viene toccato: quello automatico andrà in pausa finché non lo riattivi.</p>{/if}
         <div class="field">
           <input type="text" bind:value={wipeText} autocomplete="off" autocapitalize="characters" aria-label="Scrivi CANCELLA per confermare" placeholder="CANCELLA" />
         </div>
         <div class="stack">
           <button class="btn block danger-btn" disabled={!wipeOk} onclick={confirmWipe}>Cancella definitivamente</button>
-          <button class="btn block" onclick={() => { wipeOpen = false; wipeText = ''; }}>Lascia stare</button>
+          <button class="btn block" onclick={() => { wipeOpen = false; wipeText = ''; wipeError = ''; }}>Lascia stare</button>
         </div>
+        {#if wipeError}<p class="small" style="margin:12px 0 0">{wipeError}</p>{/if}
       </div>
     {/if}
   </section>

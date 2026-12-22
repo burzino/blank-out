@@ -4,6 +4,7 @@
   import { rankedTriggers, redFlagFor, startEpisode, takeMed } from '../lib/episodes.svelte';
   import { go } from '../lib/router.svelte';
   import type { Episode } from '../lib/types';
+  import { trySave } from '../lib/ui.svelte';
   import Chips from './Chips.svelte';
   import MedPicker from './MedPicker.svelte';
   import Sheet from './Sheet.svelte';
@@ -14,6 +15,7 @@
 
   let start = $state(new Date().toISOString());
   let id = $state<string | null>(null);
+  let saved = $state(true); // false se l'ultima scrittura è fallita: "Salva" riprova
   const ep = $derived(id ? getEpisode(id) : undefined);
   let triggers = $state<string[]>([]);
   let moreTriggers = $state(false);
@@ -28,17 +30,28 @@
   });
 
   async function pickIntensity(v: number) {
-    const e = await startEpisode(start, v, copyFrom);
-    id = e.id;
+    const r = await startEpisode(start, v, copyFrom);
+    saved = r.saved;
+    id = r.episode.id;
+  }
+
+  async function addMed(m: Parameters<typeof takeMed>[0], time: string) {
+    if (ep) saved = await takeMed(m, ep, time);
   }
 
   async function saveTriggers() {
     const e = id && getEpisode(id);
-    if (e) await saveEpisode({ ...JSON.parse(JSON.stringify(e)), triggers });
+    if (e) saved = await trySave(saveEpisode({ ...JSON.parse(JSON.stringify(e)), triggers }));
+  }
+
+  async function finish() {
+    if (!saved) await saveTriggers();
+    if (saved) done();
   }
 
   function reset() {
     id = null;
+    saved = true;
     moreTriggers = false;
   }
   function done() {
@@ -65,7 +78,7 @@
       {/each}
     </div>
   {:else}
-    <p class="muted small">Salvato. Tutto il resto è facoltativo.</p>
+    <p class="muted small" aria-live="polite">{saved ? 'Salvato. Tutto il resto è facoltativo.' : 'Non ancora salvato: tocca «Salva» per riprovare.'}</p>
 
     {#if flag}
       <div class="alert danger">
@@ -78,7 +91,7 @@
     {#if ep && ep.meds.length}
       <p class="small muted">Registrati: {ep.meds.map((m) => m.name).join(', ')}</p>
     {/if}
-    <MedPicker onpick={(m, t) => ep && takeMed(m, ep, t)} limit={4} />
+    <MedPicker onpick={addMed} limit={4} />
 
     <h3>Cosa può averlo scatenato?</h3>
     <Chips options={trigOpts} bind:value={triggers} onchange={saveTriggers} />
@@ -87,7 +100,7 @@
     {/if}
 
     <div class="stack" style="margin-top:20px">
-      <button class="btn primary big block" onclick={done}>Salva</button>
+      <button class="btn primary big block" onclick={finish}>Salva</button>
       <button class="btn block" onclick={details}>Tutti i dettagli (zone, sintomi, aura…)</button>
       <a class="btn link" href={'#/redflags?id=' + id} onclick={done}>Questo mal di testa è diverso dal solito?</a>
     </div>

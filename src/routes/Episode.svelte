@@ -26,7 +26,7 @@
     timer = setTimeout(async () => {
       // Se nel frattempo l'episodio è stato annullato/eliminato (toast "Annulla"), non lo ricreo
       if (!getEpisode(id)) return;
-      await saveEpisode(JSON.parse(json));
+      if (!(await trySave(saveEpisode(JSON.parse(json))))) return;
       saved = true;
       setTimeout(() => (saved = false), 1500);
     }, 300);
@@ -59,20 +59,21 @@
     // Se coincide con una voce del catalogo usa il suo id (niente doppioni né chiavi duplicate)
     const known = TRIGGERS.find((o) => o.id === t || o.label.toLowerCase() === t.toLowerCase());
     const tid = known?.id ?? t;
-    if (!known) await addCustomTrigger(t);
+    if (!known) await trySave(addCustomTrigger(t));
     if (!ep.triggers.includes(tid)) ep.triggers.push(tid);
     newTrigger = '';
   }
   async function addMed(m: Parameters<typeof intakeFrom>[0], time: string) {
     ep?.meds.push(intakeFrom(m, time));
-    await rememberMed(m);
+    await trySave(rememberMed(m));
   }
   // Il salvataggio è automatico: il pulsante forza la scrittura immediata e chiude la pagina
   async function saveNow() {
     if (!ep) return;
     clearTimeout(timer);
     lastJson = JSON.stringify(ep);
-    if (getEpisode(id)) await saveEpisode(JSON.parse(lastJson));
+    // Non salvato: si resta qui, così si può riprovare
+    if (getEpisode(id) && !(await trySave(saveEpisode(JSON.parse(lastJson))))) return;
     haptic();
     toast('Episodio salvato');
     back('/');
@@ -90,7 +91,7 @@
   const toggle = (k: string) => (open[k] = !open[k]);
   let editMed = $state<Record<string, boolean>>({});
   const hhmm = (iso: string) => new Date(iso).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
-  import { haptic, toast } from '../lib/ui.svelte';
+  import { haptic, toast, trySave } from '../lib/ui.svelte';
 </script>
 
 <div class="page fade">

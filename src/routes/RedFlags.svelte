@@ -3,7 +3,7 @@
   import { RED_FLAGS_SOON, RED_FLAGS_URGENT, SOON_MSG, URGENT_MSG } from '../lib/catalog';
   import { activeEpisode, getEpisode, saveEpisode } from '../lib/db.svelte';
   import { route } from '../lib/router.svelte';
-  import { haptic } from '../lib/ui.svelte';
+  import { haptic, trySave } from '../lib/ui.svelte';
   import Icon from '../components/Icon.svelte';
   import PageHeader from '../components/PageHeader.svelte';
   import Toggle from '../components/Toggle.svelte';
@@ -44,7 +44,7 @@
     const copy = $state.snapshot(ep);
     const others = copy.redFlags.filter((x) => !known.has(x));
     copy.redFlags = [...others, ...Object.keys(checked).filter((k) => checked[k])];
-    await saveEpisode(copy);
+    await trySave(saveEpisode(copy));
   }
 </script>
 

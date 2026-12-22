@@ -3,7 +3,7 @@ import { addDays, autoRedFlag, dayKey, rankRecent } from './clinic';
 import { KNOWN_ACUTE, TRIGGERS, type MedClass, type Opt } from './catalog';
 import { activeEpisode, data, deleteEpisode, newEpisode, saveEpisode, saveMedication, uid } from './db.svelte';
 import type { Episode, MedIntake, Medication } from './types';
-import { haptic, toast } from './ui.svelte';
+import { haptic, toast, trySave } from './ui.svelte';
 
 // Orologio condiviso per durate "in corso"
 export const clock = $state({ now: new Date() });
@@ -12,7 +12,10 @@ setInterval(() => (clock.now = new Date()), 30000);
 const clone = <T>(x: T): T => JSON.parse(JSON.stringify(x));
 const hhmm = (iso: string) => new Date(iso).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
 
-export async function startEpisode(start: string, intensity: number, copyFrom?: Episode) {
+// Se la scrittura fallisce l'avviso arriva da trySave e il dato resta in memoria (visibile, si può riprovare):
+// qui si evita solo di annunciare un successo. Le funzioni restituiscono se il salvataggio è riuscito.
+
+export async function startEpisode(start: string, intensity: number, copyFrom?: Episode): Promise<{ episode: Episode; saved: boolean }> {
   const e = newEpisode({ start, intensity });
   if (copyFrom) {
     e.locations = [...copyFrom.locations];
@@ -22,28 +25,30 @@ export async function startEpisode(start: string, intensity: number, copyFrom?: 
     e.autonomic = [...copyFrom.autonomic];
     e.triggers = [...copyFrom.triggers];
   }
-  await saveEpisode(e);
+  const saved = await trySave(saveEpisode(e));
   haptic();
-  toast('Episodio salvato', { label: 'Annulla', run: () => deleteEpisode(e.id) });
-  return e;
+  if (saved) toast('Episodio salvato', { label: 'Annulla', run: () => deleteEpisode(e.id) });
+  return { episode: e, saved };
 }
 
-export async function endEpisode(e: Episode, onChangeTime?: () => void) {
+export async function endEpisode(e: Episode, onChangeTime?: () => void): Promise<boolean> {
   const before = clone(e);
   const copy = clone(e);
   copy.end = new Date().toISOString();
-  await saveEpisode(copy);
+  if (!(await trySave(saveEpisode(copy)))) return false;
   haptic(20);
   toast(`Episodio chiuso alle ${hhmm(copy.end)}`, {
     label: onChangeTime ? 'Cambia ora' : 'Annulla',
     run: () => (onChangeTime ? onChangeTime() : saveEpisode(before))
   });
+  return true;
 }
 
-export async function removeEpisode(e: Episode) {
+export async function removeEpisode(e: Episode): Promise<boolean> {
   const before = clone(e);
-  await deleteEpisode(e.id);
+  if (!(await trySave(deleteEpisode(e.id)))) return false;
   toast('Eliminato', { label: 'Annulla', run: () => saveEpisode(before) });
+  return true;
 }
 
 /** Farmaci personali ordinati per uso recente, poi quelli in elenco. */
@@ -61,7 +66,7 @@ export function intakeFrom(m: { name: string; cls: MedClass; dose?: string }, ti
 }
 
 /** Registra un farmaco: sull'episodio in corso, oppure ne apre uno nuovo. */
-export async function takeMed(m: { name: string; cls: MedClass; dose?: string }, target?: Episode, time?: string) {
+export async function takeMed(m: { name: string; cls: MedClass; dose?: string }, target?: Episode, time?: string): Promise<boolean> {
   let e = target ?? activeEpisode();
   let created = false;
   if (!e) {
@@ -71,8 +76,7 @@ export async function takeMed(m: { name: string; cls: MedClass; dose?: string },
   const copy = clone(e);
   const intake = intakeFrom(m, time);
   copy.meds.push(intake);
-  await saveEpisode(copy);
-  await rememberMed(m);
+  if (!(await trySave(saveEpisode(copy).then(() => rememberMed(m))))) return false;
   haptic();
   toast(created ? `${m.name} registrato, episodio aperto` : `${m.name} registrato`, {
     label: 'Annulla',
@@ -84,10 +88,10 @@ export async function takeMed(m: { name: string; cls: MedClass; dose?: string },
       }
     }
   });
-  return copy;
+  return true;
 }
 
-/** Aggiunge il farmaco alla lista personale se non c'è già. */
+/** Aggiunge il farmaco alla lista personale se non c'è già. Lancia se la scrittura fallisce. */
 export async function rememberMed(m: { name: string; cls: MedClass; dose?: string }) {
   if (data.medications.some((x) => x.name.toLowerCase() === m.name.toLowerCase())) return;
   await saveMedication({ id: uid(), name: m.name, cls: m.cls, dose: m.dose });

@@ -5,6 +5,7 @@
   import { saveSettings, settings } from '../lib/settings.svelte';
   import { FAMILY_OPTS, HORMONAL_OPTS, SEX_OPTS, SMOKING_OPTS, parseOnset } from '../lib/profile';
   import type { Profile } from '../lib/types';
+  import { trySave } from '../lib/ui.svelte';
   import Chips from '../components/Chips.svelte';
   import PageHeader from '../components/PageHeader.svelte';
   import Toggle from '../components/Toggle.svelte';
@@ -28,7 +29,7 @@
   let timer: ReturnType<typeof setTimeout>;
   function profileChanged() {
     clearTimeout(timer);
-    timer = setTimeout(saveProfile, 400);
+    timer = setTimeout(() => trySave(saveProfile()), 400);
   }
   const thisYear = new Date().getFullYear();
   const onsetValue = $derived(data.profile.onsetYear ?? data.profile.onsetAge ?? '');

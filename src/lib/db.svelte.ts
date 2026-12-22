@@ -7,8 +7,14 @@ import type { BackupFile, DayInfo, Episode, Medication, Profile, Prophylaxis, Qu
 type Stores = 'episodes' | 'medications' | 'prophylaxis' | 'questionnaires' | 'days' | 'meta';
 
 let dbp: Promise<IDBPDatabase> | null = null;
-function db() {
-  dbp ??= openDB('blank-out', 1, {
+function db(): Promise<IDBPDatabase> {
+  if (dbp) return dbp;
+  // Apertura fallita o connessione chiusa dal browser: si dimentica, così la prossima operazione riapre
+  const forget = () => {
+    if (dbp === p) dbp = null;
+  };
+  const p: Promise<IDBPDatabase> = openDB('blank-out', 1, {
+    terminated: forget,
     upgrade(d) {
       d.createObjectStore('episodes', { keyPath: 'id' });
       d.createObjectStore('medications', { keyPath: 'id' });
@@ -18,7 +24,22 @@ function db() {
       d.createObjectStore('meta');
     }
   });
-  return dbp;
+  p.catch(forget);
+  dbp = p;
+  return p;
+}
+
+// Scrittura: si risolve solo a transazione conclusa, altrimenti lancia (i chiamanti usano trySave di ui.svelte.ts).
+// Se la connessione risulta già chiusa (InvalidStateError, prima ancora dell'evento "close") si riapre e si riprova una volta.
+async function write(run: (d: IDBPDatabase) => Promise<unknown>): Promise<void> {
+  const p = db();
+  try {
+    await run(await p);
+  } catch (e) {
+    if ((e as { name?: string } | null)?.name !== 'InvalidStateError') throw e;
+    if (dbp === p) dbp = null;
+    await run(await db());
+  }
 }
 
 export const data = $state({
@@ -62,11 +83,12 @@ export async function loadAll() {
 }
 
 // $state.snapshot rimuove i proxy reattivi prima della scrittura su IndexedDB
-async function put(store: Stores, value: unknown) {
-  (await db()).put(store, $state.snapshot(value));
+async function put(store: Stores, value: unknown, key?: string) {
+  const plain = $state.snapshot(value);
+  await write((d) => d.put(store, plain, key));
 }
 async function del(store: Stores, key: string) {
-  (await db()).delete(store, key);
+  await write((d) => d.delete(store, key));
 }
 
 function upsert<T extends { id: string }>(list: T[], item: T) {
@@ -112,10 +134,13 @@ export async function deleteEpisode(id: string) {
 
 /** Aggiunge più episodi in un'unica transazione (importazione da altre app). */
 export async function addEpisodes(list: Episode[]) {
-  const d = await db();
-  const tx = d.transaction('episodes', 'readwrite');
-  for (const e of list) tx.store.put($state.snapshot(e));
-  await tx.done;
+  const plain = $state.snapshot(list) as Episode[];
+  await write(async (d) => {
+    const tx = d.transaction('episodes', 'readwrite');
+    // L'errore della singola put arriva comunque da tx.done
+    for (const e of plain) tx.store.put(e).catch(() => {});
+    await tx.done;
+  });
   data.episodes.push(...list);
   data.episodes.sort(byStartDesc);
 }
@@ -170,11 +195,11 @@ export async function addCustomTrigger(label: string) {
   const t = label.trim();
   if (!t || data.customTriggers.includes(t)) return;
   data.customTriggers.push(t);
-  await (await db()).put('meta', $state.snapshot(data.customTriggers), 'customTriggers');
+  await put('meta', data.customTriggers, 'customTriggers');
 }
 
 export async function saveProfile() {
-  await (await db()).put('meta', $state.snapshot(data.profile), 'profile');
+  await put('meta', data.profile, 'profile');
 }
 
 // ---- Backup ----
@@ -199,27 +224,32 @@ export function isBackup(x: unknown): x is BackupFile {
   return !!x && typeof x === 'object' && (x as BackupFile).app === 'blank-out' && Array.isArray((x as BackupFile).episodes);
 }
 
-export async function importBackup(b: BackupFile) {
-  const d = await db();
+export async function importBackup(input: BackupFile) {
+  // Il chiamante può passare un proxy $state, che IndexedDB rifiuta (DataCloneError): si lavora su una copia semplice
+  const b = $state.snapshot(input) as BackupFile;
   const stores = ['episodes', 'medications', 'prophylaxis', 'questionnaires', 'days', 'meta'] as const;
-  const tx = d.transaction(stores, 'readwrite');
-  await Promise.all(stores.map((s) => tx.objectStore(s).clear()));
-  // put() può lanciare in modo sincrono (DataCloneError su proxy, DataError su record senza id):
-  // senza abort la transazione verrebbe comunque confermata, con i dati già cancellati.
-  try {
-    for (const e of b.episodes) tx.objectStore('episodes').put({ ...newEpisode(), ...e });
-    for (const m of b.medications ?? []) tx.objectStore('medications').put(m);
-    for (const p of b.prophylaxis ?? []) tx.objectStore('prophylaxis').put(p);
-    for (const q of b.questionnaires ?? []) tx.objectStore('questionnaires').put(q);
-    for (const day of b.days ?? []) tx.objectStore('days').put(day);
-    tx.objectStore('meta').put(b.customTriggers ?? [], 'customTriggers');
-    tx.objectStore('meta').put(normalizeProfile(b.profile), 'profile');
-  } catch (err) {
-    tx.done.catch(() => {});
-    tx.abort();
-    throw err;
-  }
-  await tx.done;
+  await write(async (d) => {
+    const tx = d.transaction(stores, 'readwrite');
+    // Gli errori delle singole richieste arrivano comunque da tx.done
+    const add = (store: Stores, value: unknown, key?: string) => void tx.objectStore(store).put(value, key).catch(() => {});
+    // put() può lanciare in modo sincrono (es. DataError su record senza id):
+    // senza abort la transazione verrebbe comunque confermata, con i dati già cancellati.
+    try {
+      for (const s of stores) tx.objectStore(s).clear().catch(() => {});
+      for (const e of b.episodes) add('episodes', { ...newEpisode(), ...e });
+      for (const m of b.medications ?? []) add('medications', m);
+      for (const p of b.prophylaxis ?? []) add('prophylaxis', p);
+      for (const q of b.questionnaires ?? []) add('questionnaires', q);
+      for (const day of b.days ?? []) add('days', day);
+      add('meta', b.customTriggers ?? [], 'customTriggers');
+      add('meta', normalizeProfile(b.profile), 'profile');
+    } catch (err) {
+      tx.done.catch(() => {});
+      tx.abort();
+      throw err;
+    }
+    await tx.done;
+  });
   await loadAll();
 }
 

@@ -6,7 +6,7 @@
   import { requestNotifications } from '../lib/reminders';
   import { go } from '../lib/router.svelte';
   import { saveSettings, settings } from '../lib/settings.svelte';
-  import { haptic } from '../lib/ui.svelte';
+  import { haptic, trySave } from '../lib/ui.svelte';
 
   const LAST = 3;
   let step = $state(0);
@@ -16,8 +16,7 @@
   async function toggleMed(k: (typeof COMMON_ACUTE)[number]) {
     haptic();
     const m = mine(k.name);
-    if (m) await deleteMedication(m.id);
-    else await rememberMed(k);
+    await trySave(m ? deleteMedication(m.id) : rememberMed(k));
   }
 
   async function setReminder(on: boolean) {

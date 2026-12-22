@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BANNER_AFTER_MS, fingerprint, parseStoredToken, shouldShowSyncBanner, TOKEN_MARGIN_MS, tokenExpiry, tokenUsable } from './driveSync';
+import { activationHold, autoUploadDecision, BANNER_AFTER_MS, fingerprint, isDiaryEmpty, parseStoredToken, shouldShowHoldBanner, shouldShowSyncBanner, TOKEN_MARGIN_MS, tokenExpiry, tokenUsable } from './driveSync';
 
 const NOW = Date.UTC(2026, 10, 24, 12);
 
@@ -48,6 +48,38 @@ describe('avviso in Home', () => {
     expect(shouldShowSyncBanner({ ...base, enabled: false, pendingSince: old })).toBe(false);
     expect(shouldShowSyncBanner({ ...base, hasKey: false, pendingSince: old })).toBe(false);
     expect(shouldShowSyncBanner({ ...base, needsReauth: false, pendingSince: old })).toBe(false);
+  });
+});
+
+describe('protezione dei backup esistenti', () => {
+  const none = { episodes: [], days: [], questionnaires: [], prophylaxis: [] };
+  const base = { hold: null, empty: false, syncedEmpty: false, remoteExists: true };
+
+  it('riconosce un diario vuoto', () => {
+    expect(isDiaryEmpty(none)).toBe(true);
+    for (const k of ['episodes', 'days', 'questionnaires', 'prophylaxis']) expect(isDiaryEmpty({ ...none, [k]: [{}] })).toBe(false);
+  });
+  it('all’attivazione chiede solo se su Drive c’è già qualcosa', () => {
+    expect(activationHold(0)).toBeNull();
+    expect(activationHold(1)).toBe('scelta');
+  });
+  it('un diario con dati si invia, salvo sospensione', () => {
+    expect(autoUploadDecision(base)).toBe('invia');
+    expect(autoUploadDecision({ ...base, hold: undefined, remoteExists: null })).toBe('invia');
+    for (const hold of ['scelta', 'cancellati', 'vuoto'] as const) expect(autoUploadDecision({ ...base, hold })).toBe('sospeso');
+  });
+  it('un diario vuoto non sostituisce un backup esistente', () => {
+    expect(autoUploadDecision({ ...base, empty: true })).toBe('proteggi');
+    expect(autoUploadDecision({ ...base, empty: true, remoteExists: null })).toBe('verifica');
+    expect(autoUploadDecision({ ...base, empty: true, remoteExists: false })).toBe('invia');
+    expect(autoUploadDecision({ ...base, empty: true, syncedEmpty: true })).toBe('invia'); // era vuoto anche il backup
+  });
+  it('l’avviso in Home compare dopo 48 ore, solo se c’è qualcosa da salvare', () => {
+    const b = { enabled: true, hasKey: true, hold: 'cancellati' as const, empty: false, pendingSince: new Date(NOW - BANNER_AFTER_MS).toISOString(), now: NOW };
+    expect(shouldShowHoldBanner(b)).toBe(true);
+    expect(shouldShowHoldBanner({ ...b, empty: true })).toBe(false);
+    expect(shouldShowHoldBanner({ ...b, hold: null })).toBe(false);
+    expect(shouldShowHoldBanner({ ...b, now: NOW - 1 })).toBe(false);
   });
 });
 

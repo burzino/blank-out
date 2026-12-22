@@ -13,13 +13,28 @@
 //   l'account ricordato (email letta da Drive, salvata solo sul dispositivo).
 // - Le modifiche non ancora su Drive restano in coda (anche tra un avvio e l'altro, tramite un'impronta dei dati)
 //   e partono da sole appena c'è un token valido. La Home avvisa solo se aspettano da più di 48 h.
+//
+// Protezione dei backup esistenti (drive.hold, regole in driveSync.ts): attivazione con backup già su Drive,
+// "Cancella tutti i dati" e diario vuoto sospendono gli invii automatici finché l'utente non sceglie.
 import { untrack } from 'svelte';
 import { GOOGLE_CLIENT_ID } from './config';
 import { clearLocalKey, decryptJson, deriveKey, encryptJson, isEncryptedFile, loadLocalKey, MIN_PASSWORD, newSalt, saveLocalKey } from './crypto';
 import { data, exportBackup, importBackup, isBackup } from './db.svelte';
 import { replaceSettings, saveSettings, settings, type Settings } from './settings.svelte';
 import type { BackupFile } from './types';
-import { fingerprint, parseStoredToken, shouldShowSyncBanner, tokenExpiry, tokenUsable, type StoredToken } from './driveSync';
+import {
+  activationHold,
+  autoUploadDecision,
+  fingerprint,
+  isDiaryEmpty,
+  parseStoredToken,
+  shouldShowHoldBanner,
+  shouldShowSyncBanner,
+  tokenExpiry,
+  tokenUsable,
+  type HoldReason,
+  type StoredToken
+} from './driveSync';
 
 // ---- Tipi minimi di Google Identity Services ----
 interface TokenResponse {
@@ -66,6 +81,8 @@ interface Persisted {
   account?: string; // email dell'account Google, usata solo come login_hint
   pendingSince?: string | null; // prima modifica non ancora su Drive (ISO)
   syncedHash?: string; // impronta dei dati dell'ultimo backup riuscito
+  syncedEmpty?: boolean; // quel backup era un diario vuoto (assente = no)
+  hold?: HoldReason | null; // invii automatici sospesi in attesa di una scelta
 }
 function loadPersisted(): Persisted {
   const d: Persisted = { enabled: false, connected: false, lastSyncAt: null, lastError: null };
@@ -92,7 +109,9 @@ function persist() {
     lastError: drive.lastError,
     account: drive.account,
     pendingSince: drive.pendingSince,
-    syncedHash: drive.syncedHash
+    syncedHash: drive.syncedHash,
+    syncedEmpty: drive.syncedEmpty,
+    hold: drive.hold
   };
   try {
     localStorage.setItem(LS_KEY, JSON.stringify(p));
@@ -219,8 +238,19 @@ async function rememberAccount() {
   } catch {}
 }
 
+/** Come connectGoogle, ma senza popup se il token salvato vale ancora. Da chiamare dentro un click. */
+export async function ensureGoogle(): Promise<void> {
+  if (!tokenValid()) await connectGoogle();
+}
+
+/** Avviso in Home "backup sospeso": modifiche ferme da oltre 48 h perché manca una scelta dell'utente. */
+export function holdBannerVisible(now = Date.now()): boolean {
+  return shouldShowHoldBanner({ enabled: drive.enabled, hasKey: drive.hasKey, hold: drive.hold, empty: isDiaryEmpty(data), pendingSince: drive.pendingSince, now });
+}
+
 /** Avviso in Home: solo con modifiche ferme da oltre 48 h e Google da ricollegare (vedi driveSync.ts). */
 export function syncBannerVisible(now = Date.now()): boolean {
+  if (drive.hold) return false; // ricollegare Google non basterebbe: vedi holdBannerVisible
   return shouldShowSyncBanner({ enabled: drive.enabled, hasKey: drive.hasKey, needsReauth: drive.needsReauth, pendingSince: drive.pendingSince, now });
 }
 
@@ -229,7 +259,7 @@ export async function reauth(): Promise<boolean> {
   await connectGoogle();
   drive.lastError = null;
   persist();
-  if (drive.enabled && drive.hasKey && (dirty || isStale())) return backupNow();
+  if (drive.enabled && drive.hasKey && !drive.hold && (dirty || isStale())) return backupNow();
   return true;
 }
 
@@ -322,32 +352,79 @@ function errorText(e: unknown): string {
   return e instanceof Error ? e.message : 'Backup non riuscito.';
 }
 
-/** Cifra e carica subito. Restituisce true se il backup è andato a buon fine. */
-export function backupNow(): Promise<boolean> {
+// Invii automatici possibili adesso (il controllo decisivo è comunque in doBackup)
+const canSend = () => drive.enabled && drive.hasKey && !drive.needsReauth && !drive.hold;
+
+/**
+ * Cifra e carica subito. Restituisce true se il backup è andato a buon fine.
+ * force: l'utente ha accettato di sostituire il backup su Drive (salta la protezione del diario vuoto).
+ */
+export function backupNow(force = false): Promise<boolean> {
   if (running) {
     dirty = true; // ci sono modifiche arrivate durante l'invio: un altro giro dopo
     return running;
   }
-  running = doBackup().finally(() => {
+  running = doBackup(force).finally(() => {
     running = null;
-    if (dirty && drive.enabled && drive.hasKey && !drive.needsReauth) schedule();
+    if (dirty && canSend()) schedule();
   });
   return running;
 }
 
 /** Backup richiesto con un tocco: se il token è scaduto, il popup per ricollegare parte qui, dentro il gesto. */
 export async function backupFromTap(): Promise<boolean> {
-  if (!tokenValid()) await connectGoogle();
+  await ensureGoogle();
   return backupNow();
 }
 
-async function doBackup(): Promise<boolean> {
+/** Scelta "continua con i dati di questo dispositivo", dentro un tocco: sostituisce il backup su Drive e riprende. */
+export async function resumeWithLocalData(): Promise<boolean> {
+  await ensureGoogle(); // se fallisce, il backup resta sospeso
+  await running?.catch(() => {});
+  drive.hold = null;
+  markPending();
+  persist();
+  return backupNow(true);
+}
+
+/**
+ * Da chiamare subito prima di "Cancella tutti i dati": il diario vuoto non deve arrivare su Drive.
+ * Restituisce la funzione per tornare indietro se la cancellazione fallisce.
+ */
+export function holdForWipe(): () => void {
+  if (!drive.enabled) return () => {};
+  const before = drive.hold;
+  setHold('cancellati');
+  return () => setHold(before ?? null);
+}
+
+function setHold(h: HoldReason | null) {
+  drive.hold = h;
+  if (h) clearTimeout(timer);
+  persist();
+}
+
+const uploadDecision = (remoteExists: boolean | null) =>
+  autoUploadDecision({ hold: drive.hold, empty: isDiaryEmpty(data), syncedEmpty: !!drive.syncedEmpty, remoteExists });
+// Un backup riuscito o ripristinato da qui = su Drive qualcosa c'è; altrimenti va verificato
+const knownRemote = () => (drive.syncedHash !== undefined ? true : null);
+
+/** Protezione dei backup esistenti: true se si può inviare; altrimenti sospende e lascia le modifiche in coda. */
+async function allowedToSend(): Promise<boolean> {
+  let d = uploadDecision(knownRemote());
+  if (d === 'verifica') d = uploadDecision((await listFiles()).length > 0); // rivalutata: nell'attesa i dati possono cambiare
+  if (d === 'proteggi') setHold('vuoto');
+  return d === 'invia';
+}
+
+async function doBackup(force: boolean): Promise<boolean> {
   await keyLoaded;
   if (!drive.configured || !drive.enabled) return false;
   if (!localKey) {
     drive.hasKey = false;
     return false;
   }
+  if (drive.hold && !force) return false;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     dirty = true; // offline: si riprova all'evento "online"
     return false;
@@ -356,6 +433,12 @@ async function doBackup(): Promise<boolean> {
   dirty = false;
   drive.syncing = true;
   try {
+    if (!force && !(await allowedToSend())) {
+      dirty = true;
+      return false;
+    }
+    dirty = false; // le modifiche arrivate durante la verifica sono nel payload che si legge ora
+    const empty = isDiaryEmpty(data);
     const hash = fingerprint(dataJson()); // stessi dati del payload, letti nello stesso istante
     const payload = exportBackup($state.snapshot(settings) as unknown as Record<string, unknown>);
     const file = await encryptJson(payload, localKey.key, localKey.salt);
@@ -365,6 +448,7 @@ async function doBackup(): Promise<boolean> {
     drive.lastError = null;
     drive.needsReauth = false;
     drive.syncedHash = hash;
+    drive.syncedEmpty = empty;
     // Modifiche arrivate durante l'invio: restano in sospeso (con la data in cui erano entrate in coda)
     if (!dirty) drive.pendingSince = null;
     settings.lastBackupAt = now;
@@ -387,9 +471,16 @@ function schedule() {
   timer = setTimeout(flush, DEBOUNCE_MS);
 }
 
+// Vale anche senza token: altrimenti il backup buono verrebbe sostituito dopo aver ricollegato Google
+function protectIfEmpty() {
+  if (drive.enabled && uploadDecision(knownRemote()) === 'proteggi') setHold('vuoto');
+}
+
 function flush() {
   clearTimeout(timer);
-  if (dirty && drive.enabled && drive.hasKey && !drive.needsReauth) void backupNow();
+  // Solo dopo la pausa di schedule(): un'eliminazione annullata subito non sospende nulla
+  protectIfEmpty();
+  if (dirty && canSend()) void backupNow();
 }
 
 let started = false;
@@ -448,13 +539,15 @@ function onDataChanged(s: string, first: boolean) {
     markPending();
   }
   if (!first) {
-    if (dirty && drive.enabled && drive.hasKey && !drive.needsReauth) schedule();
+    if (dirty && drive.enabled && drive.hasKey && !drive.hold) schedule();
     return;
   }
+  // Diario già vuoto all'avvio (dati persi?): si sospende subito, prima che nuove registrazioni sostituiscano il backup buono
+  protectIfEmpty();
   // All'avvio: invia la coda; senza novità rinfresca lo snapshot giornaliero solo se c'è già un token
   // valido (così un token scaduto non fa comparire avvisi quando non c'è nulla da salvare).
   void keyLoaded.then(() => {
-    if (!drive.enabled || !drive.hasKey) return;
+    if (!drive.enabled || !drive.hasKey || drive.hold) return;
     if (dirty || (isStale() && tokenValid())) void backupNow();
   });
 }
@@ -466,18 +559,35 @@ export function passwordProblem(pw: string, confirm: string): string | null {
   return null;
 }
 
-/** Da chiamare dentro il click di "Collega Google e attiva". */
-export async function enableAutoBackup(password: string): Promise<boolean> {
+/**
+ * Da chiamare dentro il click di "Collega Google e attiva".
+ * 'attivo' = primo backup inviato; 'in-coda' = attivo, invio da ritentare; 'scelta' = su Drive ci sono già backup:
+ * nulla è stato inviato, la UI deve far scegliere (ripristino oppure resumeWithLocalData).
+ */
+export async function enableAutoBackup(password: string): Promise<'attivo' | 'in-coda' | 'scelta'> {
   if (password.length < MIN_PASSWORD) throw new Error(`La password deve avere almeno ${MIN_PASSWORD} caratteri.`);
   await connectGoogle(); // prima di ogni altro await: il popup deve partire dal gesto
+  let existing: number;
+  try {
+    existing = (await listFiles()).length;
+  } catch (e) {
+    // Senza sapere cosa c'è su Drive non si attiva nulla: si rischierebbe di sovrascriverlo
+    throw new Error(e instanceof TypeError ? 'Connessione assente: riprova quando sei online.' : 'Non riesco a controllare i backup già presenti su Google Drive. Riprova.');
+  }
+  const hold = activationHold(existing);
   const salt = newSalt();
   const key = await deriveKey(password, salt);
-  await useKey(key, salt);
-  return backupNow();
+  await useKey(key, salt, hold);
+  if (hold) return 'scelta';
+  return (await backupNow(true)) ? 'attivo' : 'in-coda'; // su Drive non c'è nulla: anche un diario vuoto va bene
 }
 
-async function useKey(key: CryptoKey, salt: Uint8Array<ArrayBuffer>) {
+async function useKey(key: CryptoKey, salt: Uint8Array<ArrayBuffer>, hold: HoldReason | null = null) {
   await saveLocalKey(key, salt);
+  drive.hold = hold;
+  // Impronta di un collegamento precedente: non dice nulla su ciò che c'è ora su Drive
+  drive.syncedHash = undefined;
+  drive.syncedEmpty = undefined;
   localKey = { key, salt };
   drive.hasKey = true;
   drive.enabled = true;
@@ -504,7 +614,7 @@ export async function disconnect() {
   }
   await clearLocalKey();
   localKey = null;
-  Object.assign(drive, { enabled: false, connected: false, needsReauth: false, hasKey: false, lastError: null, account: undefined, pendingSince: null, syncedHash: undefined });
+  Object.assign(drive, { enabled: false, connected: false, needsReauth: false, hasKey: false, lastError: null, account: undefined, pendingSince: null, syncedHash: undefined, syncedEmpty: undefined, hold: null });
   persist();
 }
 
@@ -531,7 +641,11 @@ export async function restore(fileId: string, password: string): Promise<BackupF
 
 /** Sostituisce i dati del dispositivo con il backup e riattiva il backup automatico con la stessa password. */
 export async function applyRestore(b: BackupFile): Promise<void> {
-  await importBackup(b);
+  try {
+    await importBackup(b);
+  } catch {
+    throw new Error('Ripristino non riuscito: il backup è danneggiato o manca spazio. I dati di questo dispositivo non sono stati modificati.');
+  }
   if (b.settings) replaceSettings({ ...(b.settings as Partial<Settings>), onboarded: true });
   if (restored) {
     await useKey(restored.key, restored.salt);
@@ -541,6 +655,7 @@ export async function applyRestore(b: BackupFile): Promise<void> {
     dirty = false;
     clearTimeout(timer);
     drive.syncedHash = fingerprint(dataJson());
+    drive.syncedEmpty = isDiaryEmpty(data);
     drive.pendingSince = null;
     persist();
   }
