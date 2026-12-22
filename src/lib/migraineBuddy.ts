@@ -65,7 +65,7 @@ const COLUMNS = {
 } as const;
 type Col = keyof typeof COLUMNS;
 
-/** "03/11/26 10:24" (ora locale del momento) + offset UTC in minuti → ISO. */
+/** "15/01/24 08:00" (ora locale del momento) + offset UTC in minuti → ISO. */
 function parseStart(s: string, offsetMin: number | null): string | null {
   const m = s.trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})[ ,T]+(\d{1,2}):(\d{2})/);
   if (!m) return null;
@@ -75,7 +75,7 @@ function parseStart(s: string, offsetMin: number | null): string | null {
   return new Date(Date.UTC(year, mo - 1, d, h, mi) - offsetMin * 60000).toISOString();
 }
 
-/** "10h 26m", "1d 02h 05m", "45m" → minuti. */
+/** "2h 30m", "1d 02h 05m", "45m" → minuti. */
 function parseDuration(s: string): number | null {
   let total = 0;
   let found = false;
@@ -179,7 +179,7 @@ const MED_RULES: [RegExp, string, MedClass][] = [
 ];
 const FORMS = /\b(orale|oral|polvere|powder|compress[ae]|tablet|capsul[ae]|capsule|bustin[ae]|sachet|supposta|suppository|iniezione|injection|spray nasale|nasal spray|gocce|drops|liquid[oa]?|sciroppo)\b/gi;
 
-/** "1x Ibuprofen 600mg Polvere" → nome del catalogo, classe e dose. */
+/** "1x Ibuprofen 400mg Compressa" → nome del catalogo, classe e dose. */
 export function parseMed(raw: string): { name: string; cls: MedClass; dose?: string } {
   let s = raw.trim();
   const qty = s.match(/^(\d+(?:[.,]\d+)?)\s*x\s+/i);
