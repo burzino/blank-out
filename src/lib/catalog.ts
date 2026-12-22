@@ -17,6 +17,24 @@ export const THRESHOLDS = {
   efficacyAskAfterMin: 120
 };
 
+// Sonno del check-in (scelte dell'app, non criteri clinici)
+export const SLEEP = {
+  minHours: 0,
+  maxHours: 16,
+  step: 0.5,
+  defaultHours: 7.5, // valore proposto finché non c'è un'abitudine personale
+  proposeMinNights: 3, // notti con ore per proporre il valore abituale
+  personalMinNights: 14, // notti con ore per confrontare con le proprie abitudini
+  windowDays: 60, // finestra (giorni precedenti) della mediana personale
+  personalDelta: 1.5, // scarto dalla mediana, in ore: da qui in poi è poco / troppo
+  shortBelow: 6, // soglie generali, con poche notti registrate
+  longAbove: 9,
+  alwaysShortBelow: 5, // sotto è sempre poco, anche per chi dorme abitualmente pochissimo
+  nightFromHour: 22, // finestra della notte (dalle 22 del giorno prima alle 6): vedi attackInNight in sleep.ts
+  nightToHour: 6,
+  reportMinNights: 14 // notti necessarie per i dati sul sonno nel report
+} as const;
+
 export const QUICK_INTENSITY = [
   { level: 1, value: 2, label: 'Lieve', hint: 'Riesco a fare le mie cose' },
   { level: 2, value: 5, label: 'Moderato', hint: 'Mi rallenta' },
@@ -255,6 +273,7 @@ export const CLASSIFY_NOTE = 'Classificazione indicativa basata sui criteri ICHD
 
 // Check-in giornaliero
 export const CHECKIN = {
+  sleepQuality: [{ id: 'male', label: 'Male' }, { id: 'cosi', label: 'Così così' }, { id: 'bene', label: 'Bene' }],
   sleep: [{ id: 'poco', label: 'Poco' }, { id: 'ok', label: 'Giusto' }, { id: 'troppo', label: 'Troppo' }],
   stress: [{ id: 'basso', label: 'Basso' }, { id: 'medio', label: 'Medio' }, { id: 'alto', label: 'Alto' }],
   meals: [{ id: 'regolari', label: 'Regolari' }, { id: 'saltato', label: 'Saltato un pasto' }],
@@ -270,8 +289,23 @@ export function activityOf(c: CheckIn | undefined): Activity | undefined {
   return c.exercise === undefined ? undefined : c.exercise ? 'moderata' : 'nessuna';
 }
 
+/** Ore dormite, solo se valide (un backup può contenere di tutto); 0 è un valore valido. */
+export function hoursOf(c: CheckIn | undefined): number | undefined {
+  const h: unknown = c?.sleepHours;
+  return typeof h === 'number' && h >= SLEEP.minHours && h <= SLEEP.maxHours ? h : undefined;
+}
+
+/** Qualità percepita del sonno, solo se valida. */
+export function qualityOf(c: CheckIn | undefined): CheckIn['sleepQuality'] {
+  const q = c?.sleepQuality;
+  return q === 'male' || q === 'cosi' || q === 'bene' ? q : undefined;
+}
+
+/** Sonno "segnato": ore dormite, oppure il vecchio poco/giusto/troppo. La qualità da sola non basta (è facoltativa). */
+export const hasSleep = (c: CheckIn | undefined) => hoursOf(c) !== undefined || CHECKIN.sleep.some((o) => o.id === c?.sleep);
+
 /** Check-in "fatto": sonno e stress compilati (lo stress si segna la sera, quindi la persona ha visto tutto il modulo). */
-export const checkinDone = (c: CheckIn | undefined) => !!(c?.sleep && c?.stress);
+export const checkinDone = (c: CheckIn | undefined) => !!(hasSleep(c) && c?.stress);
 
 /** Chip sì/no del check-in (alcol, orari del sonno, schermi): un chip non toccato è `undefined`.
  *  Regola: se il check-in è fatto, un chip non toccato vale "no" (non c'è altro modo di dire "no" e senza giorni "no"

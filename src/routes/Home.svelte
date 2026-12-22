@@ -160,7 +160,7 @@
         {/each}
       </ul>
     </section>
-    <CheckIn />
+    <CheckIn date={today} />
   {/if}
 
   {#each pending as p (p.med.id)}

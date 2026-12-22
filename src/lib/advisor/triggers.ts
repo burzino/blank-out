@@ -1,8 +1,9 @@
 // Fattori di rischio personali stimati con i giorni di check-in come confronto (giorni con e senza il fattore).
 // Approccio bayesiano: il log del rischio relativo ha un prior normale centrato sui valori della letteratura;
 // i dati dell'utente lo aggiornano (media pesata per la precisione). Pochi dati → resta vicino alla letteratura.
-import { PRODROMES, activityOf, flagOf, labelOf } from '../catalog';
+import { PRODROMES, activityOf, flagOf, labelOf, qualityOf } from '../catalog';
 import { addDays, dayKey, daysBetween, keyToDate, periodStarts, rangeKeys } from '../clinic';
+import { attackNights, sleepCategory, sleepReader, type SleepCategory } from '../sleep';
 import type { CheckIn, CheckInField, Episode } from '../types';
 import type { AdvisorContext, TriggerRisk, WeatherDay } from './types';
 
@@ -12,8 +13,14 @@ import type { AdvisorContext, TriggerRisk, WeatherDay } from './types';
 // - Prodromi: Giffin et al., Neurology 2003 (diario elettronico: i prodromi predicevano l'attacco nel ~72% dei casi);
 //   Karsan & Goadsby, Cephalalgia 2018; Schulte & May 2016 → RR ~2.5-4.
 // - Finestra perimestruale (−2/+3): MacGregor et al., Neurology 2004; Stewart et al., Neurology 2000 → RR ~1.8-2.5.
-// - Sonno scarso: Bertisch et al., Neurology 2020 (scarsa efficienza del sonno → emicrania il giorno dopo);
-//   Houle et al., Headache 2012 → RR ~1.3-2. Sonno eccessivo: evidenza più debole (~1.2-1.4).
+// - Sonno scarso: Houle et al., Pain 2012 (cefalea cronica, n=55: due notti corte di fila predicono il dolore);
+//   Bertisch et al., Neurology 2020 (emicrania episodica, n=98) NON trova invece associazione per durata ≤6,5 h, solo
+//   per la bassa efficienza del sonno (OR 1.39, IC 95% 1.06-1.81, il giorno successivo a quello del risveglio)
+//   → prove discordanti, RR ~1.3-2. Sonno eccessivo: evidenza più debole (~1.2-1.4).
+// - Sonno di cattiva qualità (percepita): prove discordanti. Bertisch 2020: nessuna associazione né il giorno stesso
+//   né il successivo. Lateef et al., Neurology 2024 (n=477, diario elettronico): cefalea al mattino più probabile con
+//   qualità media più bassa (β −0.206) e dopo un calo della qualità (β −0.172), cioè odds ~+20% per punto di scala.
+//   → prior prudente 1.15, sd 0.35. "Così così" conta come non scarsa: nessuna prova verificata di un effetto a dose.
 // - Stress alto e "let-down" (calo dello stress): Lipton et al., Neurology 2014 (OR ~1.9 per il calo);
 //   Houle et al., Cephalalgia 2012 → RR ~1.3-1.9.
 // - Pasto saltato / digiuno: Kelman, Cephalalgia 2007; Martin & Behbehani 2006 → RR ~1.5.
@@ -29,7 +36,7 @@ import type { AdvisorContext, TriggerRisk, WeatherDay } from './types';
 // - Weekend: Couturier et al., Cephalalgia 1992 ("emicrania del weekend") → effetto modesto ~1.1.
 // - Orari del sonno irregolari (letto/sveglia diversi dal solito, "lie-in" del weekend): non esiste un RR diretto
 //   affidabile. Kelman, Cephalalgia 2007 (disturbi/cambi del sonno riferiti come trigger da ~50%); Houle et al.,
-//   Headache 2012 e Bertisch et al., Neurology 2020 (sonno della notte prima → attacco il giorno dopo); la
+//   Pain 2012 e Bertisch et al., Neurology 2020 (sonno della notte prima → attacco il giorno dopo); la
 //   "emicrania del weekend" di Couturier 1992 è attribuita in parte allo spostamento degli orari → per analogia
 //   ~1.2-1.4: prior 1.3 con sd 0.4 (ordine di grandezza).
 // - Schermi / luce forte: la luce è riferita come trigger da ~38% (Kelman, Cephalalgia 2007), ma le prove di
@@ -38,6 +45,7 @@ import type { AdvisorContext, TriggerRisk, WeatherDay } from './types';
 export const LIT: Record<string, { rr: number; sd: number; label: string }> = {
   sleep_poco: { rr: 1.6, sd: 0.35, label: 'Dormire poco' },
   sleep_troppo: { rr: 1.3, sd: 0.4, label: 'Dormire troppo' },
+  sleep_male: { rr: 1.15, sd: 0.35, label: 'Dormire male' },
   sleep_irregolare: { rr: 1.3, sd: 0.4, label: 'Orari di sonno diversi dal solito' },
   screens: { rr: 1.15, sd: 0.45, label: 'Molte ore di schermo o luce forte' },
   stress_alto: { rr: 1.5, sd: 0.4, label: 'Stress alto' },
@@ -68,8 +76,11 @@ export interface Timeline {
   start: Uint8Array; // 1 se quel giorno inizia almeno un attacco
   checkin: (CheckIn | undefined)[]; // check-in così come salvato (per mostrare i fattori di oggi)
   /** Check-in "usabile come esposizione" per i modelli: chip sì/no risolti con flagOf, movimento con activityOf,
+   *  sonno come categoria (`sleep` da ore o dal campo vecchio), notti con un attacco tolte,
    *  fattori della giornata registrati dopo l'inizio di un attacco dello stesso giorno tolti (vedi exposureOf). */
   exposure: (CheckIn | undefined)[];
+  /** Categoria del sonno di ogni check-in rispetto alle notti precedenti, anche se la notte è esclusa dai modelli. */
+  sleep: (SleepCategory | undefined)[];
   startAt: Float64Array; // ms del primo attacco iniziato quel giorno (NaN se nessuno)
   duringAttack: Uint8Array; // 1 se il check-in è stato compilato durante un attacco già iniziato
   med: Uint8Array; // 1 se quel giorno è stato preso un sintomatico (antiemetici esclusi)
@@ -116,6 +127,9 @@ export function buildTimeline(ctx: AdvisorContext): Timeline {
   }
   const checkin: (CheckIn | undefined)[] = Array(n).fill(undefined);
   const exposure: (CheckIn | undefined)[] = Array(n).fill(undefined);
+  const sleep: (SleepCategory | undefined)[] = Array(n).fill(undefined);
+  const sleepOf = sleepReader(ctx.days);
+  const badNights = attackNights(valid, keys[0], today, ctx.now);
   const duringAttack = new Uint8Array(n);
   let checkinDays = 0;
   const nowMs = ctx.now.getTime();
@@ -123,7 +137,8 @@ export function buildTimeline(ctx: AdvisorContext): Timeline {
     const i = idx.get(d.date);
     if (i === undefined || !d.checkin) continue;
     checkin[i] = d.checkin;
-    exposure[i] = exposureOf(d.checkin, startAt[i]);
+    sleep[i] = sleepOf(d);
+    exposure[i] = exposureOf(d.checkin, startAt[i], { sleep: sleep[i], attackNight: badNights.has(d.date) });
     checkinDays++;
     const at = new Date(d.checkin.at).getTime();
     if (Number.isNaN(at)) continue;
@@ -155,7 +170,7 @@ export function buildTimeline(ctx: AdvisorContext): Timeline {
   const weather = new Map((ctx.weather ?? []).map((w) => [w.date, w]));
   let attacks = 0;
   for (let i = 0; i < n - 1; i++) attacks += start[i];
-  return { keys, idx, today: n - 1, start, checkin, exposure, startAt, duringAttack, med, peri, periods, cycleLen, weather, attacks, checkinDays };
+  return { keys, idx, today: n - 1, start, checkin, exposure, sleep, startAt, duringAttack, med, peri, periods, cycleLen, weather, attacks, checkinDays };
 }
 
 // ---------- Causalità inversa ----------
@@ -164,8 +179,11 @@ export function buildTimeline(ctx: AdvisorContext): Timeline {
 // per alleviare il dolore), si evitano alcol e schermi (fotofobia). Anche lo stress percepito: il dolore lo aumenta
 // e il giudizio è dato a posteriori sulla giornata (rapporto bidirezionale stress-cefalea: Houle & Nash, Headache
 // 2008; per questo Lipton et al., Neurology 2014 lo misuravano nel diario PRIMA dell'attacco).
-// Restano validi: il sonno e gli orari del sonno (riguardano la notte PRIMA; nota: un attacco notturno che
-// sveglia può ancora far segnare "poco sonno") e i prodromi (gestiti a parte con duringAttack).
+// Restano validi i prodromi (gestiti a parte con duringAttack) e il sonno, che riguarda la notte PRIMA, tranne quando
+// un attacco era attivo in un momento qualsiasi tra le 22 e le 6 di quella notte (attackInNight in sleep.ts): il dolore
+// può aver accorciato, rovinato o spostato il sonno, quindi ore, qualità e orari non sono noti.
+// LIMITE: l'ora del risveglio non è registrata. Un attacco già presente al risveglio ma segnato dopo le 6 non viene
+// escluso; uno iniziato prima delle 6 lo è sempre, anche se il cattivo sonno lo aveva davvero preceduto.
 // Regola: in quei giorni un fattore conta solo se è stato registrato PRIMA dell'inizio del primo attacco del giorno
 // (`times[campo]`; nei check-in vecchi senza `times`, o per un campo senza ora, si usa `at` = ultima modifica, che è
 // sempre ≥ dell'ora vera: scelta conservativa). Registrato dopo → non noto. Anche i check-in compilati a posteriori
@@ -174,22 +192,33 @@ export function buildTimeline(ctx: AdvisorContext): Timeline {
 // l'odds ratio resta corretto (RR ≈ OR per eventi rari); le frequenze assolute ne risentono poco.
 export const CONSEQUENCE_PRONE: CheckInField[] = ['stress', 'meals', 'water', 'caffeine', 'alcohol', 'screens', 'activity'];
 
+/** Campi della notte precedente, non noti se quella notte c'era un attacco. */
+const NIGHT_FIELDS = ['sleep', 'sleepHours', 'sleepQuality', 'sleepIrregular'] as const;
+
 /** Ora (ms) in cui un campo del check-in è stato impostato; fallback all'ultima modifica `at`. */
 export function fieldTime(c: CheckIn, f: CheckInField): number {
   const t = new Date(c.times?.[f] ?? c.at).getTime();
   return Number.isNaN(t) ? new Date(c.at).getTime() : t;
 }
 
-/** Copia "pulita" del check-in per i modelli (vedi sopra). `attackStart` = ms del primo attacco del giorno o NaN. */
-export function exposureOf(c: CheckIn, attackStart: number): CheckIn {
+/** Copia "pulita" del check-in per i modelli (vedi sopra). `attackStart` = ms del primo attacco del giorno o NaN;
+ *  `night.sleep` = categoria della notte (senza: soglie generali), `night.attackNight` = attacco attivo quella notte. */
+export function exposureOf(
+  c: CheckIn,
+  attackStart: number,
+  night: { sleep: SleepCategory | undefined; attackNight: boolean } = { sleep: sleepCategory(c), attackNight: false }
+): CheckIn {
   const x: CheckIn = {
     ...c,
     activity: activityOf(c),
     exercise: undefined,
     alcohol: flagOf(c, 'alcohol'),
+    sleep: night.sleep,
+    sleepQuality: qualityOf(c),
     sleepIrregular: flagOf(c, 'sleepIrregular'),
     screens: flagOf(c, 'screens')
   };
+  if (night.attackNight) for (const f of NIGHT_FIELDS) delete x[f];
   if (!Number.isNaN(attackStart))
     for (const f of CONSEQUENCE_PRONE) if (!(fieldTime(c, f) <= attackStart)) delete x[f];
   return x;
@@ -285,6 +314,9 @@ export function personalTriggers(ctx: AdvisorContext, timeline?: Timeline): Trig
   const out: TriggerRisk[] = [
     estimate(tl, 'sleep_poco', L.sleep_poco.label, L.sleep_poco, (i) => known(ci(tl, i)?.sleep, (v) => v === 'poco')),
     estimate(tl, 'sleep_troppo', L.sleep_troppo.label, L.sleep_troppo, (i) => known(ci(tl, i)?.sleep, (v) => v === 'troppo')),
+    // Dormire male e dormire poco vanno spesso insieme: per non contare due volte lo stesso effetto, la qualità si
+    // stima solo sulle notti non corte (quelle corte contano già in sleep_poco)
+    estimate(tl, 'sleep_male', L.sleep_male.label, L.sleep_male, (i) => (ci(tl, i)?.sleep === 'poco' ? null : known(ci(tl, i)?.sleepQuality, (v) => v === 'male'))),
     estimate(tl, 'sleep_irregolare', L.sleep_irregolare.label, L.sleep_irregolare, (i) => known(ci(tl, i)?.sleepIrregular, (v) => v)),
     estimate(tl, 'screens', L.screens.label, L.screens, (i) => known(ci(tl, i)?.screens, (v) => v)),
     estimate(tl, 'stress_alto', L.stress_alto.label, L.stress_alto, (i) => known(ci(tl, i)?.stress, (v) => v === 'alto')),

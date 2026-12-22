@@ -1,7 +1,8 @@
 // Coach: consigli pratici e NON medici per oggi, durante l'attacco e per la settimana.
 // Nessun farmaco specifico e nessuna dose: solo abitudini e gesti concreti.
-import { activityOf } from '../catalog';
+import { activityOf, flagOf, qualityOf } from '../catalog';
 import { addDays, dayKey } from '../clinic';
+import { sleepReader, type SleepCategory } from '../sleep';
 import type { CheckIn } from '../types';
 import type { AdvisorContext, DailyPlan, Forecast, TriggerRisk, WeeklyGoal } from './types';
 
@@ -42,6 +43,11 @@ const ACTIONS: Record<string, { action: string; habit: string; generic: string }
     action: 'Domattina sveglia alla solita ora, anche se è festa: dormire troppo può scatenare il dolore.',
     habit: 'Sveglia alla stessa ora tutti i giorni, anche nel weekend.',
     generic: 'Per molte persone con emicrania anche dormire troppo può scatenare un attacco.'
+  },
+  sleep_male: {
+    action: 'Stasera prepara un sonno migliore: camera buia, fresca e silenziosa, e niente schermi nell’ultima mezz’ora.',
+    habit: 'Prima di dormire concediti mezz’ora tranquilla, senza schermi, in una camera buia e fresca.',
+    generic: 'Per alcune persone con emicrania dormire male può favorire un attacco, anche se le ore sono quelle giuste.'
   },
   sleep_irregolare: {
     action: 'Stasera a letto alla tua ora solita e domattina sveglia alla solita ora, anche se hai fatto tardi.',
@@ -111,8 +117,8 @@ const ACTIONS: Record<string, { action: string; habit: string; generic: string }
 };
 
 // Ordine di importanza dei fattori presenti oggi
-const FACTOR_ORDER = ['prodrome', 'perimenstrual', 'sleep_poco', 'sleep_troppo', 'sleep_irregolare', 'meals_saltato', 'stress_alto', 'water_poca', 'alcohol', 'caffeine_meno', 'caffeine_piu', 'pressure_drop', 'exercise_intensa', 'weekend', 'no_exercise', 'screens'];
-const MODIFIABLE = ['sleep_poco', 'sleep_troppo', 'stress_alto', 'meals_saltato', 'water_poca', 'caffeine_piu', 'caffeine_meno', 'alcohol', 'no_exercise', 'exercise_intensa', 'weekend', 'sleep_irregolare', 'screens'];
+const FACTOR_ORDER = ['prodrome', 'perimenstrual', 'sleep_poco', 'sleep_troppo', 'sleep_male', 'sleep_irregolare', 'meals_saltato', 'stress_alto', 'water_poca', 'alcohol', 'caffeine_meno', 'caffeine_piu', 'pressure_drop', 'exercise_intensa', 'weekend', 'no_exercise', 'screens'];
+const MODIFIABLE = ['sleep_poco', 'sleep_troppo', 'stress_alto', 'meals_saltato', 'water_poca', 'caffeine_piu', 'caffeine_meno', 'alcohol', 'no_exercise', 'exercise_intensa', 'weekend', 'sleep_irregolare', 'sleep_male', 'screens'];
 
 function levelOf(fc: Forecast, factors: Factor[]): DailyPlan['level'] {
   if (fc.available && fc.level) return fc.level;
@@ -130,6 +136,8 @@ export function dailyPlan(ctx: AdvisorContext, fc: Forecast, triggers: TriggerRi
     if (!a || has(id) || actions.length >= max) return;
     // Le due varianti del caffè danno lo stesso consiglio
     if (id.startsWith('caffeine') && actions.some((x) => x.id.startsWith('caffeine'))) return;
+    // Dormito poco e dormito male: un solo consiglio sul sonno, non due per la stessa notte
+    if ((id === 'sleep_male' && has('sleep_poco')) || (id === 'sleep_poco' && has('sleep_male'))) return;
     actions.push({ id, text: kind === 'action' ? a.action : a.habit, why: reason(triggers, id, a.generic, today) });
   };
   const personal = [...triggers].filter((t) => t.rr > 1.1 && ACTIONS[t.id]).sort((a, b) => b.rr - a.rr);
@@ -221,13 +229,13 @@ export function attackPlan(ctx: AdvisorContext): { id: string; text: string }[] 
 }
 
 // ---------- Obiettivi settimanali ----------
-const GOALS: { id: string; triggers: string[]; title: string; target: number; unit: string; ok: (c: CheckIn) => boolean; generic: string }[] = [
-  { id: 'sonno', triggers: ['sleep_poco', 'sleep_troppo', 'sleep_irregolare', 'weekend'], title: 'Dormi il giusto, agli orari di sempre', target: 5, unit: 'giorni', ok: (c) => c.sleep === 'ok' && !c.sleepIrregular, generic: 'Un sonno regolare è una delle abitudini più utili contro l’emicrania.' },
+const GOALS: { id: string; triggers: string[]; title: string; target: number; unit: string; ok: (c: CheckIn, sleep?: SleepCategory) => boolean; generic: string }[] = [
+  { id: 'sonno', triggers: ['sleep_poco', 'sleep_troppo', 'sleep_male', 'sleep_irregolare', 'weekend'], title: 'Dormi bene e il giusto, agli orari di sempre', target: 5, unit: 'giorni', ok: (c, sleep) => sleep === 'ok' && qualityOf(c) !== 'male' && !c.sleepIrregular, generic: 'Un sonno regolare è una delle abitudini più utili contro l’emicrania.' },
   { id: 'pasti', triggers: ['meals_saltato'], title: 'Pasti regolari', target: 6, unit: 'giorni', ok: (c) => c.meals === 'regolari', generic: 'Saltare i pasti è un fattore scatenante frequente.' },
   { id: 'acqua', triggers: ['water_poca'], title: 'Bevi abbastanza', target: 6, unit: 'giorni', ok: (c) => c.water === 'ok', generic: 'Bere poco può favorire il dolore.' },
   { id: 'stress', triggers: ['stress_alto'], title: 'Stress sotto controllo (10 minuti di relax al giorno)', target: 5, unit: 'giorni', ok: (c) => !!c.stress && c.stress !== 'alto', generic: 'Il rilassamento regolare riduce gli attacchi legati allo stress.' },
   { id: 'movimento', triggers: ['no_exercise'], title: 'Movimento almeno 3 volte', target: 3, unit: 'volte', ok: (c) => ['moderata', 'intensa'].includes(activityOf(c) ?? ''), generic: 'L’attività aerobica regolare riduce gli attacchi.' },
-  { id: 'alcol', triggers: ['alcohol'], title: 'Alcol al massimo 1 sera', target: 6, unit: 'giorni senza alcol', ok: (c) => !c.alcohol, generic: 'L’alcol è un fattore scatenante comune.' },
+  { id: 'alcol', triggers: ['alcohol'], title: 'Alcol al massimo 1 sera', target: 6, unit: 'giorni senza alcol', ok: (c) => flagOf(c, 'alcohol') === false, generic: 'L’alcol è un fattore scatenante comune.' },
   { id: 'caffe', triggers: ['caffeine_piu', 'caffeine_meno'], title: 'Caffè costante, il solito', target: 5, unit: 'giorni', ok: (c) => c.caffeine === 'solito', generic: 'Sbalzi di caffeina, in più o in meno, possono scatenare il dolore.' }
 ];
 
@@ -235,7 +243,8 @@ export function weeklyGoals(ctx: AdvisorContext, triggers: TriggerRisk[]): Weekl
   const today = dayKey(ctx.now);
   const monday = addDays(today, -((ctx.now.getDay() + 6) % 7));
   const sunday = addDays(monday, 6);
-  const week = ctx.days.filter((d) => d.checkin && d.date >= monday && d.date <= sunday).map((d) => d.checkin!);
+  const sleepOf = sleepReader(ctx.days);
+  const week = ctx.days.filter((d) => d.checkin && d.date >= monday && d.date <= sunday).map((d) => ({ c: d.checkin!, sleep: sleepOf(d) }));
   const everCheckin = ctx.days.some((d) => d.checkin);
   const checkinGoal: WeeklyGoal = {
     id: 'checkin',
@@ -256,7 +265,7 @@ export function weeklyGoals(ctx: AdvisorContext, triggers: TriggerRisk[]): Weekl
       title: g.title,
       why: t ? reason(triggers, t.id, g.generic) : g.generic,
       target: g.target,
-      done: Math.min(g.target, week.filter(g.ok).length),
+      done: Math.min(g.target, week.filter((w) => g.ok(w.c, w.sleep)).length),
       unit: g.unit
     });
   };

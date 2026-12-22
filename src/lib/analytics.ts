@@ -1,6 +1,7 @@
 // Funzioni pure di supporto per Calendario, Statistiche e Report (nessuna dipendenza dalla UI).
-import { intensityLevel } from './catalog';
+import { checkinDone, hoursOf, intensityLevel, qualityOf } from './catalog';
 import { addDays, dayKey, daysBetween, episodeDays, keyToDate } from './clinic';
+import { sleepReader } from './sleep';
 import type { DayInfo, Episode } from './types';
 import type { TriggerRisk } from './advisor/types';
 
@@ -148,6 +149,10 @@ export interface CheckinSummary {
   compliance: number; // done / days
   sleep: Record<'poco' | 'ok' | 'troppo', number>; // quote sui check-in con il sonno indicato
   sleepN: number;
+  hoursAvg: number | null; // media delle sole notti con le ore registrate (i vecchi poco/giusto/troppo non contano)
+  hoursN: number;
+  badSleep: number; // quota di notti dormite male su quelle con la qualità indicata
+  qualityN: number;
   stress: Record<'basso' | 'medio' | 'alto', number>;
   stressN: number;
 }
@@ -158,15 +163,31 @@ export function checkinSummary(days: DayInfo[], from: string, to: string): Check
   const sleep = { poco: 0, ok: 0, troppo: 0 };
   const stress = { basso: 0, medio: 0, alto: 0 };
   let done = 0;
+  const sleepOf = sleepReader(days);
   let sleepN = 0;
+  let hoursSum = 0;
+  let hoursN = 0;
+  let bad = 0;
+  let qualityN = 0;
   let stressN = 0;
   for (const d of days) {
     const c = d.checkin;
     if (!c || d.date < from || d.date > to) continue;
-    if (c.sleep && c.stress) done++;
-    if (c.sleep && c.sleep in sleep) {
-      sleep[c.sleep]++;
+    if (checkinDone(c)) done++;
+    const cat = sleepOf(d);
+    if (cat) {
+      sleep[cat]++;
       sleepN++;
+    }
+    const h = hoursOf(c);
+    if (h !== undefined) {
+      hoursSum += h;
+      hoursN++;
+    }
+    const q = qualityOf(c);
+    if (q) {
+      qualityN++;
+      if (q === 'male') bad++;
     }
     if (c.stress && c.stress in stress) {
       stress[c.stress]++;
@@ -177,7 +198,19 @@ export function checkinSummary(days: DayInfo[], from: string, to: string): Check
     for (const k in r) r[k] = tot ? r[k] / tot : 0;
     return r;
   };
-  return { days: n, done, compliance: n ? done / n : 0, sleep: share(sleep, sleepN), sleepN, stress: share(stress, stressN), stressN };
+  return {
+    days: n,
+    done,
+    compliance: n ? done / n : 0,
+    sleep: share(sleep, sleepN),
+    sleepN,
+    hoursAvg: hoursN ? hoursSum / hoursN : null,
+    hoursN,
+    badSleep: qualityN ? bad / qualityN : 0,
+    qualityN,
+    stress: share(stress, stressN),
+    stressN
+  };
 }
 
 /** Fattori personali da mostrare al medico: stime con quota personale (misto/personale) e RR ≥ minRR. */

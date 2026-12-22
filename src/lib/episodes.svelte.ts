@@ -8,6 +8,11 @@ import { haptic, toast, trySave } from './ui.svelte';
 // Orologio condiviso per durate "in corso"
 export const clock = $state({ now: new Date() });
 setInterval(() => (clock.now = new Date()), 30000);
+// In background i timer si fermano: tornando sull'app l'ora (e il giorno del check-in) va aggiornata subito
+if (typeof document !== 'undefined')
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') clock.now = new Date();
+  });
 
 const clone = <T>(x: T): T => JSON.parse(JSON.stringify(x));
 const hhmm = (iso: string) => new Date(iso).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });

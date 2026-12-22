@@ -2,7 +2,7 @@
 // Un esempio per giorno (dal primo giorno registrato a ieri); y = 1 se quel giorno INIZIA un attacco.
 // I coefficienti hanno prior gaussiani centrati sui log-RR della letteratura (vedi LIT in triggers.ts):
 // senza dati la stima coincide con "una persona tipica con emicrania", con molti dati domina lo storico personale.
-import { activityOf } from '../catalog';
+import { activityOf, qualityOf } from '../catalog';
 import { addDays, dayKey } from '../clinic';
 import type { Activity, CheckIn } from '../types';
 import { buildTimeline, isWeekend, periAt, type Timeline } from './triggers';
@@ -150,6 +150,9 @@ const SPECS: Spec[] = [
   { id: 'sleep_poco', rr: 1.6, sd: 0.35, typical: 0.2, up: 'Hai dormito poco', down: null },
   { id: 'sleep_troppo', rr: 1.3, sd: 0.4, typical: 0.1, up: 'Hai dormito più del solito', down: null },
   { id: 'sleep_poco_ieri', rr: 1.3, sd: 0.35, typical: 0.2, up: 'Poco sonno anche la notte prima', down: null },
+  // Qualità percepita: prior e fonti in LIT. È correlata a sleep_poco: il prior vicino a 1 tiene l'effetto congiunto
+  // iniziale (1.6 × 1.15 ≈ 1.8) nell'intervallo della letteratura; poi la regressione multivariata divide il merito.
+  { id: 'sleep_male', rr: 1.15, sd: 0.35, typical: 0.2, up: 'Hai dormito male', down: null },
   // Orari del sonno e schermi: prior e fonti in LIT (triggers.ts)
   { id: 'sleep_irregolare', rr: 1.3, sd: 0.4, typical: 0.15, up: 'Orari di sonno diversi dal solito', down: null },
   { id: 'screens', rr: 1.15, sd: 0.45, typical: 0.25, up: 'Molte ore di schermo o luce forte', down: null },
@@ -202,6 +205,7 @@ function rawRow(tl: Timeline, i: number, mode: 'train' | 'predict'): Float64Arra
       set('sleep_poco', b(c.sleep === 'poco'));
       set('sleep_troppo', b(c.sleep === 'troppo'));
     }
+    if (c.sleepQuality) set('sleep_male', b(c.sleepQuality === 'male'));
     if (c.stress) set('stress_alto', b(c.stress === 'alto'));
     if (c.meals) set('meals_saltato', b(c.meals === 'saltato'));
     if (c.water) set('water_poca', b(c.water === 'poca'));
@@ -416,8 +420,10 @@ export function riskFactorsToday(ctx: AdvisorContext): { id: string; label: stri
     if (!out.some((f) => f.id === id)) out.push({ id, label });
   };
   if (c) {
-    if (c.sleep === 'poco') add('sleep_poco', 'Hai dormito poco');
-    if (c.sleep === 'troppo') add('sleep_troppo', 'Hai dormito più del solito');
+    const sleep = tl.sleep[tl.today];
+    if (sleep === 'poco') add('sleep_poco', 'Hai dormito poco');
+    if (qualityOf(c) === 'male') add('sleep_male', 'Hai dormito male');
+    if (sleep === 'troppo') add('sleep_troppo', 'Hai dormito più del solito');
     if (c.sleepIrregular) add('sleep_irregolare', 'Orari di sonno diversi dal solito');
     if (c.screens) add('screens', 'Molte ore di schermo o luce forte');
     if (c.stress === 'alto') add('stress_alto', 'Stress alto');

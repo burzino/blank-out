@@ -76,6 +76,9 @@ export type Activity = 'nessuna' | 'leggera' | 'moderata' | 'intensa';
 
 export interface CheckIn {
   at: string; // ISO dell'ultima modifica (riscritto a ogni salvataggio)
+  sleepHours?: number; // ore dormite la notte prima (0-16, passi di 0,5)
+  sleepQuality?: 'male' | 'cosi' | 'bene'; // qualità percepita della notte prima
+  /** @deprecated vecchio giudizio senza ore: leggere con sleepCategory()/sleepReader() (sleep.ts) e hasSleep() (catalog.ts) */
   sleep?: 'poco' | 'ok' | 'troppo';
   sleepIrregular?: boolean; // notte precedente a orari diversi dal solito (letto tardi, sveglia tardi…)
   stress?: 'basso' | 'medio' | 'alto';
@@ -93,7 +96,7 @@ export interface CheckIn {
   times?: Partial<Record<CheckInField, string>>;
 }
 
-export type CheckInField = 'sleep' | 'sleepIrregular' | 'stress' | 'meals' | 'water' | 'caffeine' | 'alcohol' | 'screens' | 'activity' | 'prodromes';
+export type CheckInField = 'sleep' | 'sleepHours' | 'sleepQuality' | 'sleepIrregular' | 'stress' | 'meals' | 'water' | 'caffeine' | 'alcohol' | 'screens' | 'activity' | 'prodromes';
 
 // Giorno di calendario con informazioni extra (ciclo, giornata senza mal di testa, check-in)
 export interface DayInfo {

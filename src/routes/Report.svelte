@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { AURAS, CHECKIN, RED_FLAGS_SOON, RED_FLAGS_URGENT, SIDE_EFFECTS, SIDES, STOP_REASONS, SYMPTOMS, THRESHOLDS, TRIGGERS, FREQUENCIES, classLabel, labelOf } from '../lib/catalog';
+  import { AURAS, CHECKIN, RED_FLAGS_SOON, RED_FLAGS_URGENT, SIDE_EFFECTS, SIDES, SLEEP, STOP_REASONS, SYMPTOMS, THRESHOLDS, TRIGGERS, FREQUENCIES, classLabel, labelOf } from '../lib/catalog';
   import { CLASS_LABEL, auraDurationSummary, chronicStatus, computeStats, cycleCorrelation, dayKey, formatDuration, hit6Impact, intakeTimingByDrug, midasGrade, mohStatus, prophylaxisEfficacy, type ClassId } from '../lib/clinic';
   import { checkinSummary, dayInfoMap, dayMarks, effectiveWindow, firstRecord, fmt1, fmtDay, monthsIn, pct, prevalentSide, reportFactors, rollingWindow, tally } from '../lib/analytics';
   import { auraWithCombinedPill, profileLines } from '../lib/profile';
@@ -281,6 +281,8 @@
         {#if ci.done >= MIN_CHECKINS}
           <ul>
             {#if ci.sleepN}<li>Sonno: {shares(ci.sleep, CHECKIN.sleep)}</li>{/if}
+            {#if ci.hoursN >= SLEEP.reportMinNights}<li>Ore dormite: in media {fmt1(ci.hoursAvg)} a notte ({ci.hoursN} notti con le ore registrate)</li>{/if}
+            {#if ci.qualityN >= SLEEP.reportMinNights}<li>Notti dormite male: {pct(ci.badSleep)} ({ci.qualityN} notti con la qualità indicata)</li>{/if}
             {#if ci.stressN}<li>Stress: {shares(ci.stress, CHECKIN.stress)}</li>{/if}
             <li>
               Fattori associati agli attacchi (oggi o il giorno dopo, tutto lo storico):

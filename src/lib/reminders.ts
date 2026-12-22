@@ -5,6 +5,7 @@
 // (il browser può sospendere i timer in qualsiasi momento). Per questo la Home mostra comunque
 // tutto in-app: la card "Oggi tutto bene?" dopo l'ora del promemoria e le richieste di efficacia
 // dei farmaci a 2 ore. Le notifiche sono solo un aiuto in più.
+import { hasSleep } from './catalog';
 import { dayKey, pendingEfficacy } from './clinic';
 import { activeEpisode, data, getDay } from './db.svelte';
 import { saveSettings, settings } from './settings.svelte';
@@ -75,7 +76,7 @@ export function checkMorningReminder(now = new Date()) {
   const from = minutes(settings.morningReminderTime);
   const t = nowMinutes(now);
   if (t < from || t >= from + MORNING_WINDOW) return;
-  if (getDay(today)?.checkin?.sleep) return;
+  if (hasSleep(getDay(today)?.checkin)) return;
   settings.lastMorningReminderDate = today;
   saveSettings();
   show('Come hai dormito?', { body: 'Segnalo nel check-in di oggi: basta un tocco', tag: 'morning' });
